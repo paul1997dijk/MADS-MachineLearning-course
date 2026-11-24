@@ -155,5 +155,5 @@ DESIGN = Design(Head, Config)
 
 
 if __name__ == "__main__":
-    # dinov2-small is 384 wide and DTD has 47 textures; two rows trace every shape
-    DESIGN.show(torch.randn(2, 384), dim=384, n_classes=47)
+    # dinov2-small is 384 wide and Fashion-MNIST has 10 classes; two rows trace every shape
+    DESIGN.show(torch.randn(2, 384), dim=384, n_classes=10)

@@ -32,16 +32,22 @@ from hpo.search import Choice, Config, Float, Int, Space
 
 # What is your study called? Your first name, a dash, and what it studies, in lowercase
 # letters, digits and dashes: "sam-gate-on-eurosat".
-STUDY = "name-your-study"
+STUDY = "paul-hidden-layers-on-fashion-mnist"
 
 # What does your study investigate, in a few words of your own? Which idea does it build
 # on? Your first one builds on the exercise as handed out; after that, name an idea of
 # the class as the class page shows it: builds_on="blissful-bee-18".
-IDEA = Idea.of("say what your study investigates", builds_on=Idea.handed_out(1).name)
+IDEA = Idea.of(
+    "a 3 layer deep study: hidden layers from 0 to 3 on fashion-mnist with dinov2-small",
+    builds_on=Idea.handed_out(1).name,
+)
 
 # What do you expect to happen, and why? One line, written before you run. It is stored
 # with the study and never checked: it is there so the result can surprise you.
-EXPECTS = "say what you expect, and why"
+EXPECTS = (
+    "more layers to increasingly beat depth 0. As complexity scales up im expecting "
+    "the outcome to increase as well"
+)
 
 # Which metric does the search maximise? "accuracy", or "macro_recall" when every class
 # should count as much, however rare. Every run logs both, and every metric per class.
@@ -52,16 +58,18 @@ OBJECTIVE = "accuracy"
 # to one value. Which axes do the trials you can afford cover well enough to read?
 SPACE = Space(
     {
-        "dataset": "dtd",
+        "dataset": "fashion-mnist",
         "encoder": Choice(["dinov2-small"]),
-        "n_hidden_layers": Int(1, 2),
+        # depth 0 is the linear baseline, which study.py measures by itself
+        "n_hidden_layers": Int(1, 3),
         "hidden_dim": Int(32, 1024, log=True),
-        "activation": Choice(["relu", "gelu"]),
+        "activation": "gelu",
         "norm": "none",
-        "dropout": Float(0.0, 0.5),
+        "dropout": 0.0,
         "sigma": 0.0,
-        "skip": Choice([False, True]),
-        "gate": Choice([False, True]),
+        "skip": False,
+        "gate": False,
+        # searched so that a learning rate that suits one depth does not decide the test
         "lr": Float(1e-4, 1e-2, log=True),
         "epochs": EPOCHS,
     }
