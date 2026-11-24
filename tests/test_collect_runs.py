@@ -7,7 +7,7 @@ from pathlib import Path
 import collect_runs  # ty: ignore[import-not-found]
 import optuna
 import submit_runs  # ty: ignore[import-not-found]
-from gitworld import run
+from gitworld import run  # ty: ignore[import-not-found]  (conftest puts scripts/ on sys.path)
 from optuna.artifacts import FileSystemArtifactStore, get_all_artifact_meta
 from optuna.distributions import FloatDistribution
 
@@ -72,7 +72,7 @@ def test_a_students_clone_on_its_lesson_branch_reads_upstream_main(
     submit_runs.submit(world.clone, 1, "alice", [merged, pending])
     carol = submission("carol")
     world.teacher_push(carol)  # after the clone last fetched: collect must fetch it
-    (world.clone / "notes.txt").write_text("mine\n")
+    (world.clone / "notes.txt").write_text("mine\n", encoding="utf-8")
     before = state(world.clone)
     assert before[0] == "lesson1"
 
@@ -100,6 +100,23 @@ def test_the_teachers_clone_with_only_origin(world, submission, tmp_path, monkey
     assert sorted(imported(uri)) == sorted([ref(first), ref(later)])
     assert state(clone) == before
     assert not (clone / later.relpath()).exists()
+
+
+def test_no_pull_fetches_main_once_when_the_clone_has_no_copy_of_it(
+    world, submission, tmp_path, monkeypatch
+):
+    first = submission("alice")
+    world.teacher_push(first)
+    clone = teacher_clone(world)
+    run("git", "update-ref", "-d", "refs/remotes/origin/main", cwd=clone)
+
+    uri = tmp_path / "class.db"
+    collect(monkeypatch, clone, uri, "--no-pull")
+    assert sorted(imported(uri)) == [ref(first)]
+    # with a copy in place, --no-pull reads it and leaves later runs on GitHub
+    world.teacher_push(submission("bob"))
+    collect(monkeypatch, clone, uri, "--no-pull")
+    assert sorted(imported(uri)) == [ref(first)]
 
 
 def test_the_design_script_lands_as_design_py(world, submission, tmp_path, monkeypatch):
