@@ -29,25 +29,26 @@ from torch import Tensor, nn
 
 from hpo.exercise import Data, Exercise, Questions
 from hpo.record import Idea
-from hpo.search import Choice, Config, Float, Space
+from hpo.search import Config, Float, Space
 
 # What is your study called? Your first name, a dash, and what it studies, in lowercase
 # letters, digits and dashes: "sam-state-after-kernels".
-STUDY = "Paul-Input-change-2-heartbeats"
+STUDY = "Paul-two-heart-beats-lr"
 
 # What does your study investigate, in a few words of your own? Which idea does it build
 # on? Your first one builds on the exercise as handed out; after that, name an idea of
 # the class as the class page shows it: builds_on="blissful-bee-18".
 IDEA = Idea.of(
-    "whether combining two heartbeats for the input increases S recall",
-    builds_on=Idea.handed_out(2).name,
+    "learning rates influence on S recall and macro recall",
+    # my first study of lesson 2: two heartbeats as the input
+    builds_on="furry-sardine-54",
 )
 
 # What do you expect to happen, and why? One line, written before you run. It is stored
 # with the study and never checked: it is there so the result can surprise you.
 EXPECTS = (
-    "I'm expecting the recall to get higher, as the problem with S type heartbeats is "
-    "not something that can easily be distinguished from individual heartbeats"
+    "I'm expecting a higher S recall with a low learning rate. This is what the last "
+    "study hinted at"
 )
 
 # Which metric does the search maximise? N is nine beats in ten, so "accuracy" rewards a
@@ -70,21 +71,23 @@ SPACE = Space(
         "norm": "none",
         "sigma": 0.0,
         "dropout": 0.0,
-        "parallel": Choice([False, True]),
+        # fixed where the first study found the highest S recall
+        "parallel": False,
         "fold": False,
-        "skip": Choice([False, True]),
+        "skip": True,
         "excite": False,
-        "state": Choice([False, True]),
+        "state": True,
         "gate": False,
         # every class weighs as much in the loss: rather a false alarm than a missed S
         "class_weight": 1.0,
-        "lr": Float(3e-4, 3e-3, log=True),
+        # the one searched axis, widened downwards from the first study's 3e-4
+        "lr": Float(1e-4, 3e-3, log=True),
         "epochs": EPOCHS,
     }
 )
 
 # How many minutes do you give this study, on this machine?
-MINUTES = 45
+MINUTES = 60
 
 # Every run of this study, the linear baseline too, gets the beat before in front.
 STUDY_HARNESS = replace(HARNESS, previous=True)
