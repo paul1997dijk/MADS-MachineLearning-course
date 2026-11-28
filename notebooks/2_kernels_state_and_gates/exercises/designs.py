@@ -60,6 +60,8 @@ from vectormesh.design import Design, option
 
 STEPS = 187
 FOLD = (11, 17)  # 11 * 17 = 187: the beat as a grid of 11 rows of 17 steps
+# the study's input: the beat before, then the beat itself (harness.py, `previous`)
+TWO_BEATS = 2 * STEPS
 
 
 @dataclass(frozen=True)
@@ -120,7 +122,7 @@ class Beats(nn.Module):
     recurrent: Recurrent
     gating: Gate
 
-    def __init__(self, config: Config, n_classes: int) -> None:
+    def __init__(self, config: Config, n_classes: int, steps: int = STEPS) -> None:
         super().__init__()
         if config.depth < 1:
             raise ValueError(
@@ -130,8 +132,12 @@ class Beats(nn.Module):
         self.config = config
         self.width = config.width
         self.n_classes = n_classes
-        self.steps = STEPS
-        self.short = shortened(STEPS, config.depth, config.downsample)
+        self.steps = steps
+        self.short = shortened(steps, config.depth, config.downsample)
+        # the fold keeps rows of 17 steps: 11 rows for one beat, 22 for two
+        if config.fold and steps % FOLD[1]:
+            raise ValueError(f"Beats: fold needs a multiple of {FOLD[1]} steps")
+        self.fold_shape = (steps // FOLD[1], FOLD[1])
         width, k = config.width, config.kernel_size
 
         self.noise = GaussianNoise(sigma=config.sigma)
@@ -195,9 +201,9 @@ class Beats(nn.Module):
     def fold(
         self, beat: Float[Tensor, "batch {self.steps} 1"]
     ) -> Float[Tensor, "batch {self.steps} {self.width}"]:
-        grid = beat.reshape(-1, 1, *FOLD)  # (batch, 1, 11, 17)
+        grid = beat.reshape(-1, 1, *self.fold_shape)  # (batch, 1, 11, 17) for one beat
         seen = self.grid(grid)  # (batch, width, 11, 17)
-        return seen.flatten(2).transpose(1, 2)  # back to (batch, 187, width)
+        return seen.flatten(2).transpose(1, 2)  # back to (batch, steps, width)
 
     @jaxtyped(typechecker=beartype)
     def block(
@@ -276,5 +282,5 @@ DESIGN = Design(Beats, Config)
 
 
 if __name__ == "__main__":
-    # two beats are enough to trace every shape
-    DESIGN.show(torch.randn(2, STEPS, 1), n_classes=3)
+    # two examples are enough to trace every shape; each is the beat before and the beat
+    DESIGN.show(torch.randn(2, TWO_BEATS, 1), n_classes=3, steps=TWO_BEATS)

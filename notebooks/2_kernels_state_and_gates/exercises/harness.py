@@ -69,9 +69,25 @@ LINEAR: Config = {
 }
 
 
+def previous_rows(records: np.ndarray, r_peaks: np.ndarray) -> np.ndarray:
+    """For every row, the row of the beat before it in the same patient. The first beat
+    of a patient takes that patient's last beat. The rows of a patient must be in time
+    order, which the published cache keeps."""
+    rows = np.arange(len(records))
+    same = np.r_[False, records[1:] == records[:-1]]
+    if np.any(np.diff(r_peaks)[same[1:]] <= 0):
+        raise ValueError("the beats of a patient are not in time order")
+    starts = np.flatnonzero(~same)
+    ends = np.r_[starts[1:], len(records)] - 1
+    previous = rows - 1
+    previous[starts] = ends
+    return previous
+
+
 @dataclass(frozen=True)
 class Split:
-    """One split as tensors: beats `(n, 187, 1)`, labels `(n,)`."""
+    """One split as tensors: beats `(n, steps, 1)`, labels `(n,)`. `steps` is 187 for
+    one beat, 374 for the beat before followed by the beat itself."""
 
     beats: Tensor
     labels: Tensor
@@ -88,14 +104,18 @@ class Split:
 
 
 @cache
-def splits(max_rows: int | None) -> tuple[Split, Split]:
+def splits(max_rows: int | None, previous: bool = False) -> tuple[Split, Split]:
     """The train split and the validation split, both from the hub's split "train":
     train without `VAL_RECORDS`, and those six patients. The hub's split "test" is left
     for the class problem. `max_rows` keeps that many train beats, drawn with a fixed
-    seed."""
+    seed. `previous` puts the beat before (`previous_rows`) in front of every beat, so a
+    row is `(374, 1)`; the label stays that of the beat itself."""
     source = VectorCache.from_hub(REPO, split="train", revision=REVISION)
     columns = source.dataset.with_format("numpy")[:]
     beats, labels, records = columns["beat"], columns["label"], columns["record"]
+    if previous:
+        before = previous_rows(records, columns["r_peak"])
+        beats = np.concatenate([beats[before], beats], axis=1)
     in_valid = np.isin(records, VAL_RECORDS)
     train_rows = np.flatnonzero(~in_valid)
     if max_rows is not None and max_rows < len(train_rows):
@@ -124,9 +144,12 @@ class Lesson2:
     lesson: int = 2
     epochs: int = EPOCHS
     repeats: int = REPEATS
+    # the beat before in front of every beat, for every run (the baseline too); a
+    # space's "previous" overrides it
+    previous: bool = False
     # the keys of a search space the harness reads; every other key is the design's
     trainer: frozenset[str] = frozenset(
-        {"dataset", "epochs", "lr", "class_weight", "n_train"}
+        {"dataset", "epochs", "lr", "class_weight", "n_train", "previous"}
     )
     choices: Mapping[str, Sequence[str]] = field(default_factory=lambda: CHOICES)
     store: Store = field(default_factory=Store.default)
@@ -137,13 +160,15 @@ class Lesson2:
                 f"lesson 2 has one dataset, 'mitbih', not {config['dataset']!r}"
             )
         n_train = config.get("n_train", TRAIN_ROWS)
-        train, valid = splits(int(n_train) if n_train is not None else None)
+        previous = bool(config.get("previous", self.previous))
+        train, valid = splits(int(n_train) if n_train is not None else None, previous)
+        steps = 2 * STEPS if previous else STEPS
         return Data(
             train=train.loader(shuffle=True),
             test=valid.loader(shuffle=False),
             classes=CLASSES,
-            example=torch.zeros(2, STEPS, 1),
-            dims={"steps": STEPS, "channels": 1},
+            example=torch.zeros(2, steps, 1),
+            dims={"steps": steps, "channels": 1},
         )
 
     def fit(
@@ -168,9 +193,15 @@ class Lesson2:
         )
 
     def baseline(self, dataset: str) -> Baseline:
-        """A linear model on the 187 steps of the beat, with the plain loss."""
+        """A linear model on the steps of the input (187, or 374 with `previous`), with
+        the plain loss."""
         return Baseline(
-            config={**LINEAR, "dataset": dataset, "epochs": EPOCHS},
+            config={
+                **LINEAR,
+                "dataset": dataset,
+                "epochs": EPOCHS,
+                "previous": self.previous,
+            },
             make=lambda data: nn.Sequential(
                 nn.Flatten(), nn.Linear(data.dims["steps"], len(data.classes))
             ),
