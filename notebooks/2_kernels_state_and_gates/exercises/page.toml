@@ -3,17 +3,17 @@
 
 # Say in at most three sentences what you did: what you investigated, what you found,
 # and what it means.
-message = ""
+message = "I changed the input to where 1 input object is made up of 2 heartbeats instead of 1. I fixed kernel size, width and depth to 3, 16, 3 respectively. S recall was highest (0.309) with parallel off, skip on and low learning rate."
 
 # A picture of your own, shown under the message: a path, relative to this folder, to an
 # .svg, a .png or an .html fragment. The beelddenker skill helps you find one.
-picture = ""
+picture = "s-recall-per-trial.svg"
 
 # What surprised you, against what you expected (EXPECTS in study.py)?
-surprised = ""
+surprised = "I expected recall to be higher as in the base model. It surprises me that parallel makes S recall worse. Additionally that the best S recall was not in the winning trial. Trial 17 ran an hour."
 
 # What would you try next, and why?
-next = ""
+next = "I think it's worth a further study. So next study I will keep parallel off fixed and skip on fixed. Then I will look for higher or lower lr results to separate them. This builds on my own idea."
 
 # A title of your own for a study, instead of the name the page gives it: the study's
 # name in study.py, then your title. The page shows that name when you open an idea.
