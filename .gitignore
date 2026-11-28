@@ -31,6 +31,7 @@ settings.toml
 artefacts/**
 **/tmp/*
 **/assets/*
+!pages/assets/*
 # figures the notebooks embed; the rest of assets/ is downloaded data
 !notebooks/assets/udl/
 !notebooks/assets/scikit-image/
@@ -49,7 +50,7 @@ legacy/
 # slide plans, review rounds): never committed
 design/
 
-# Mockups and slide previews: tried out here, never published with presentations/
+# Mockups and slide previews: tried out here, never published with pages/
 mockups/
 
 # The impeccable design skill keeps its working files here

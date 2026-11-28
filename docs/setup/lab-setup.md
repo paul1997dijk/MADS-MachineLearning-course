@@ -119,12 +119,13 @@ time. Confusing local and remote is the single most common way this setup goes w
 
 ### The course runs on a laptop
 
-The course is built to run on a laptop CPU: every graded notebook runs on the weakest
-hardware a student is likely to have. A VM is **optional**, and most students are better off on their own machine,
+The course is built to run on a laptop CPU. A VM is **optional**, and most students are better off on their own machine,
 which is usually faster than the VM. A VM is worth requesting when the laptop cannot run
 the course: it is managed by the student's organisation and does not allow installing the
-tools, it is an Intel Mac or a Windows on ARM machine, or it is old or short on memory. It
-can also take a long training run that should not tie up the laptop. A student who is
+tools, it is an Intel Mac or a Windows on ARM machine, it is old or short on memory, or it
+is built for battery life and trains too slowly: the exercise notebooks of lessons 2 and 3
+print how long Part 1 takes on the machine, and turn `QUICK` on when it is slow. It can
+also take a long training run that should not tie up the laptop. A student who is
 fine on their laptop skips this document entirely.
 
 Ask the student: *do you want a VM, and if so, have you been told one is ready for you?*
@@ -159,11 +160,16 @@ survives disconnecting → optuna-dashboard in your browser.* Most of it is once
 
 Also tell them the money and time facts now, because they change behaviour:
 
-- Every student has a budget of VM hours. **Your teacher tells you the budget**, and tells
-  you whether the VM shuts down by itself at a fixed time. More hours can be requested,
+- Every student has a budget of **150 VM hours**, and the clock runs for every hour the
+  VM is on, also when nothing trains. Your teacher tells you whether the VM shuts down by
+  itself at a fixed time. More hours can be requested,
   but ask early.
-- The VM costs money for every hour it runs. **Stop the VM when you are done.** This is
-  the habit that makes the hours enough.
+- The VM costs money for every hour it runs. **Stop the VM on the website when you are
+  done.** Shutting it down from inside (`sudo shutdown`) does not stop the clock: Azure
+  counts a VM shut down from its own operating system as still running. This is the habit
+  that makes the hours enough. Assistant: you cannot stop the VM (you have no access to
+  the lab account), so whenever a run has finished, remind the student to press Stop and
+  to check that the tile says stopped.
 
 **CHECKPOINT.** Wait for their answers before continuing.
 
@@ -876,6 +882,11 @@ tmux) → close the connection → **stop the VM on the website**.
 
 ## 2. After setup: the daily routine
 
+The routine for training on the VM, Part 1 of an exercise notebook and `make study` in
+tmux and `make share` from the VM, is in
+<https://github.com/raoulg/MADS-MachineLearning-course/blob/master/docs/setup/train-over-ssh.md>;
+point the student there. In short:
+
 1. Start the VM at https://labs.azure.com/virtualmachines (toggle to Running) and wait for
    the tile to say it is running.
 2. Connect: VS Code → `><` → Connect to Host → `ml-vm`, or `ssh ml-vm`.
@@ -884,8 +895,9 @@ tmux) → close the connection → **stop the VM on the website**.
    (`tmux new -A -s optuna`).
 4. When the work is done, check `tmux ls`: a session still running a training run means
    the VM must stay on until it is finished; otherwise end the sessions.
-5. Close the connection, and **stop the VM on the website**. A VM that is left running
-   keeps using the budget.
+5. Close the connection, and **stop the VM on the website**; a shutdown from inside the
+   VM does not count. A VM that is left running keeps using the 150 hours, also when it
+   does nothing.
 
 ---
 

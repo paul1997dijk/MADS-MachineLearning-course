@@ -176,7 +176,7 @@ def objective(trial):
 
 - **study names**: `lesson<N>-notebook` (the trials of the handed-out search) and
   `lesson<N>-notebook-runs` (the handed-out runs that are given their params: baseline,
-  encoder comparison, winner rerun a few times, ablation) for the notebook as handed out;
+  encoder comparison, winner rerun a few times, control) for the notebook as handed out;
   `lesson<N>-study-<name>` and `lesson<N>-study-<name>-runs` for the student's own study,
   `<name>` being the first name, a dash, and what it studies (`sam-depth-on-eurosat`). The
   lesson's other notebooks log to studies of their own, in lesson 1
@@ -189,7 +189,8 @@ def objective(trial):
   logged: `lesson<N>-notebook` and `lesson<N>-notebook-runs` are `notebook`, the studies
   that start with `lesson<N>-study` are `study`.
 - **role** attr: `baseline`, `trial` (one search trial), `final` (the result a student
-  stands behind, rerun a few times), `ablation`, `hypothesis`.
+  stands behind, rerun a few times), `control` (the same model with one part taken out or
+  swapped), `hypothesis`.
 - **dataset** attr, on every run: the dataset the run was trained and scored on. Scores of
   different datasets are never compared with each other.
 - **a student's own study** carries, as study attrs, `origin`, `study` (its name),
@@ -298,8 +299,8 @@ study at a time. Its pages are in the bar on the left:
 
 Questions it answers at a glance: where more width or depth stops paying in accuracy and
 starts costing in time; what a switch (`norm`, `skip`, `gate`) buys at equal width; how far
-another encoder moves the result compared with everything in the head. Read a gap against
-`<objective>_std` before calling it a result. optuna-dashboard shows the value, the
+another encoder moves the result compared with everything in the head. A gap reads beside
+`<objective>_std`, the spread between the repeats of each side. optuna-dashboard shows the value, the
 study's objective; the class page reads any logged metric (`make dashboard LESSON=<N>
 METRIC=recall/F`), and names it on every figure.
 
@@ -386,7 +387,9 @@ One view at a time, each behind a tab that names the learning goal it shows:
   a more complex head against a simpler one 1.10). Per goal one picture of the class's
   evidence beside the students whose ideas investigated it, each idea named with its
   tags and its final; the question and the expectation are in the drawer. A click on a
-  student's name lights up that student's trials in the picture and greys out the rest.
+  student's name lights up that student's trials and finals (a star) in the picture and
+  greys out the rest; a student with no run the picture can hold is left off its list,
+  and a final on two encoders fused stands in 1.5 as an encoder of its own.
   The pictures: accuracy per encoder (1.5); per encoder, accuracy against depth, width
   or FLOPs, coloured by what is not on the x axis (1.6); the median train and test loss
   after every epoch, per encoder, head size and dropout group (1.9); accuracy against

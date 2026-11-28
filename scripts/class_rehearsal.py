@@ -95,7 +95,7 @@ HANDED_OUT_STUDY = f"lesson{LESSON}-notebook"
 HANDED_OUT_STUDIES = (HANDED_OUT_STUDY, f"{HANDED_OUT_STUDY}-runs")
 HANDED_OUT = f"lesson{LESSON}-notebook*"
 OWN_STUDIES = f"lesson{LESSON}-study*"
-# the rehearsal's class page is published as presentations/lesson1-class-rehearsal.html,
+# the rehearsal's class page is published as pages/huiswerk/lesson1-class-rehearsal.html,
 # among the course pages, so it links their start page
 COURSE_START = "https://raoulg.github.io/MADS-MachineLearning-course/index.html"
 
@@ -849,7 +849,7 @@ class Rehearsal:
                 if line.startswith(f"{label:<9}:"):
                     outcome.lines[label] = line.split(":", 1)[1].strip()
             if line.startswith("the winner against the baseline:"):
-                outcome.lines["sigma"] = line.split(":", 1)[1].strip()
+                outcome.lines["gain"] = line.split(":", 1)[1].strip()
         if "idea" not in outcome.lines:
             raise Stop(f"{planned.key}: make study printed no idea line")
         outcome.idea = outcome.lines["idea"].split()[0]
@@ -1177,7 +1177,7 @@ def summary(rehearsal: Rehearsal) -> None:
         print(f"{key} ({p.student}, round {p.round}) {p.study}")
         print(f"  idea   : {o.lines.get('idea', '-')}")
         print(f"  parents: {', '.join(o.parents) or 'nothing (the root)'}")
-        for label in ("budget", "winner", "sigma"):
+        for label in ("budget", "winner", "gain"):
             print(f"  {label:<7}: {o.lines.get(label, '-')}")
     for verdict in rehearsal.verdicts:
         print(f"check {verdict}")

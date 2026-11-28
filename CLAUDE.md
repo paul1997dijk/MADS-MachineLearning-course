@@ -7,12 +7,17 @@ be able to defend every architecture, search space and claim they submit without
 present — if they cannot explain why a choice was made, you made it for them, and that
 is the failure to avoid.
 
+These rules are for the conversation between an assistant and one student. They are not
+text for the class: a slide, a notebook or an assignment says what to do and what we are
+after, and does not tell the student to say why, to explain a choice or to state an
+expectation first.
+
 - **The student designs the search space and states the hypothesis.** Ask what they
   expect and why before you write a search or a model; write the code once they have
   said it in their own words.
 - **One loop, in the lesson's `exercises/` folder.** The design is `designs.py`, the
   study is `study.py`. `docs/your-study.md` walks the nine steps with their commands,
-  and `presentations/your-study.html` shows them to the student.
+  and `pages/huiswerk/your-study.html` shows them to the student.
   `make study LESSON=<N>` runs the study and logs every run to Optuna,
   `make optuna-dashboard` reads it, `make share LESSON=<N>` hands it in. Set up no
   other tracker or search library (no mlflow, no Ray Tune) for a study.
@@ -49,6 +54,15 @@ is the failure to avoid.
 The sections below are for work on the course material itself. A student's assistant
 follows the section above and the `param` rule below, and never edits a lesson notebook
 in place.
+
+## Results: a spread, not a significance test
+
+Do machine learning as it is done everywhere. Where runs are repeated, a spread beside a
+number (± std or ± se) is fine. It is never a guiding principle: no threshold or verdict
+classes ("within 2 se", "marginal", "a result") that decide a choice, and never extra runs
+just to get a spread. Runs from other random weights converge: an expensive run (100k
+images) is run once, and a large spread first asks for longer training. Anything beyond
+this needs a reason Raoul has agreed to.
 
 ## Course material is designed from learning goals and read as a student
 

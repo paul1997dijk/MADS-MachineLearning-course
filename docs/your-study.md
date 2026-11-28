@@ -4,10 +4,10 @@ A student pointed you here to walk the loop of a study with them: one idea, a de
 can test it, a search, and a result the class can build on. The loop has nine steps and
 is the same in every lesson; it lives in the lesson's `exercises/` folder. The student
 reads the same steps, with what each is for, on
-[Your study, as a loop](https://raoulg.github.io/MADS-MachineLearning-course/your-study.html)
-(`presentations/your-study.html`); what a lesson brings to it (its data, its baseline, its
-exercise notebook, its harness) stands there under "Per lesson", `#lesson-1` and
-`#lesson-2`. Run every command from the root of the course repository (the directory with
+[Your study, as a loop](https://raoulg.github.io/MADS-MachineLearning-course/huiswerk/your-study.html)
+(`pages/huiswerk/your-study.html`); what a lesson brings to it (its data, its baseline, its
+exercise notebook, its harness) stands there under "Per lesson", `#lesson-1`,
+`#lesson-2` and `#lesson-3`. Run every command from the root of the course repository (the directory with
 `pyproject.toml` and `Makefile`).
 
 The student designs and states the hypothesis; you ask first, and write code once they
@@ -22,12 +22,15 @@ tells you which you have). The plain form is what the `Makefile` recipe runs.
 | --- | --- | --- | --- |
 | run the study | 1 | `make study` or `make study LESSON=1` | `uv run notebooks/1_representation_and_head/exercises/study.py` |
 | run the study | 2 | `make study LESSON=2` | `uv run notebooks/2_kernels_state_and_gates/exercises/study.py` |
+| run the study | 3 | `make study LESSON=3` | `uv run notebooks/3_scaling_and_search/exercises/study.py` |
 | read the student's own runs | any | `make optuna-dashboard` | `uv run optuna-dashboard sqlite:///artefacts/optuna/studies.db --artifact-dir artefacts/optuna/artifacts --port 8088` |
 | build and open the student's page | any | `make page LESSON=<N>` | `uv run scripts/study_page.py --lesson <N> --open` |
 | hand in | 1 | `make share LESSON=1` | `uv run scripts/submit_runs.py --lesson 1` |
 | hand in | 2 | `make share LESSON=2` | `uv run scripts/submit_runs.py --lesson 2` |
+| hand in | 3 | `make share LESSON=3` | `uv run scripts/submit_runs.py --lesson 3` |
 | the class's ideas and runs | 1 | `make dashboard LESSON=1` | `uv run scripts/class_analysis.py --lesson 1 --open --no-pull`, then `uv run scripts/collect_runs.py --lesson 1 --no-pull --ui` |
 | the class's ideas and runs | 2 | `make dashboard LESSON=2` | `uv run scripts/class_analysis.py --lesson 2 --open --no-pull`, then `uv run scripts/collect_runs.py --lesson 2 --no-pull --ui` |
+| the class's ideas and runs | 3 | `make dashboard LESSON=3` | `uv run scripts/class_analysis.py --lesson 3 --open --no-pull`, then `uv run scripts/collect_runs.py --lesson 3 --no-pull --ui` |
 
 `make optuna-dashboard` serves on `http://127.0.0.1:8088` (`OPTUNA_PORT=<port>` for
 another port); its store exists once Part 1 of the lesson's exercise notebook has run.
@@ -37,9 +40,19 @@ takes `METRIC=<name>` to read the class page on another logged metric (plain for
 they were last fetched; `PULL=1` fetches the newest first (the first run fetches on its
 own).
 
-The lesson folders are `notebooks/1_representation_and_head/exercises/` and
-`notebooks/2_kernels_state_and_gates/exercises/`. The exercise notebook is
-`05_exercises.ipynb` in lesson 1 and `04_exercise.ipynb` in lesson 2.
+The lesson folders are `notebooks/1_representation_and_head/exercises/`,
+`notebooks/2_kernels_state_and_gates/exercises/` and
+`notebooks/3_scaling_and_search/exercises/`. The exercise notebook is
+`05_exercises.ipynb` in lesson 1, `04_exercise.ipynb` in lesson 2 and
+`05_exercise.ipynb` in lesson 3.
+
+Lesson 3 adds two things to the loop. Every run logs what one image costs it,
+`flops_per_image` and `latency_us`, beside `n_params`, so step 6 reads accuracy against
+FLOPs as a Pareto front, not only the best trial (`rows_of` and `plot_front` in
+`harness.py` draw it from the store). And a study of an architecture of the student's own
+has a control of equal compute beside it: the plain head at the same FLOPs per image,
+among the trials of the same space (`control_width` in `designs.py` gives its width from
+the design's FLOPs; Part 2 of `05_exercise.ipynb` gives the recipe).
 
 ## Before the loop: Part 1 of the exercise notebook
 
@@ -61,6 +74,7 @@ these one stage at a time. The student reads the shapes in atlas before anything
 ```bash
 atlas-code-nightly view notebooks/1_representation_and_head/exercises   # lesson 1
 atlas-code-nightly view notebooks/2_kernels_state_and_gates/exercises   # lesson 2
+atlas-code-nightly view notebooks/3_scaling_and_search/exercises        # lesson 3
 ```
 
 ## 2. Build
@@ -76,21 +90,37 @@ shape after every stage:
 ```bash
 uv run notebooks/1_representation_and_head/exercises/designs.py   # lesson 1
 uv run notebooks/2_kernels_state_and_gates/exercises/designs.py    # lesson 2
+uv run notebooks/3_scaling_and_search/exercises/designs.py         # lesson 3
 ```
 
 ## 3. Baseline
 
-**Ask:** how far apart do two runs of the same linear model land, and what does one trial
-cost here? The student reads both from Part 1 of the exercise notebook.
+**Ask:** what does one trial cost here, and do they have an idea of how certain one result
+is? The student reads the cost from Part 1 of the exercise notebook.
+
+Training is partly stochastic: the same model from another seed lands a little elsewhere,
+most of all after a short run on little data. When a run is cheap within their budget,
+they can run it again and see how far apart the two land. A result also becomes more
+certain with more epochs and with more data: both let a model converge to an accuracy
+within a narrower band than a short run on little data. The point is that they know how
+far to trust a number, not that they always run twice.
 
 There is no command of its own: `study.py` measures the baseline before every search, in
-step 5. A difference inside that spread is not a difference.
+step 5.
 
 ## 4. Budget and space
 
 **Ask, before any code:** what is the study called? What does it investigate, in a few
 words of their own, and which idea does it build on? What do they expect, and why? Which
-metric does the search maximise? Which axes, over which ranges? How many minutes?
+metric does the search maximise? Which axes, over which ranges? How many minutes, and
+what do those minutes buy on their machine?
+
+A study fits its budget. One student has more hours, another a faster machine, and
+together those set how many trials, how much data and how long a run they can afford:
+`make study` turns `MINUTES` into trials at what a trial of Part 1 cost on their machine.
+Ask what they trade to stay within it: fewer axes, a smaller share of the data, a narrower
+range, fewer experiments. Which axes do the trials they can afford cover well enough to
+read?
 
 The answers become the six settings at the top of `study.py`: `STUDY`, `IDEA`
 (`Idea.of(..., builds_on=...)`), `EXPECTS`, `OBJECTIVE`, `SPACE` and `MINUTES`. Every
@@ -106,22 +136,39 @@ space, the design, or the name of the study?
 make study LESSON=<N>
 ```
 
-The script runs an Optuna study over the space and the design, then reruns the winner as
-often as the baseline. It refuses a space that leaves out an option or holds an axis that
-neither the design nor the trainer knows, and a study that already holds trials of
-another space. Put a refusal to the student; do not quietly widen the space.
+`make study` first asks at the terminal for whatever `STUDY`, `IDEA` or `EXPECTS` still
+lacks, writes the answers into `study.py`, shows what will run and asks whether to start.
+The search stops when `MINUTES` are up, even when trials run slower than Part 1
+measured, and Ctrl-C stops it by hand; either way the winner is rerun from the trials so
+far, and the next `make study` runs the trials still left. Raise `MINUTES` to give it
+more.
+
+The script runs an Optuna study over the space and the design, then reruns the winner,
+the trial with the highest objective, as often as the baseline. It refuses a space that
+leaves out an option or holds an axis that neither the design nor the trainer knows, and
+a study that already holds trials of another space. Put a refusal to the student; do not quietly widen the space.
 
 ## 6. Read
 
-**Ask:** what did each axis do to the objective and to `train_seconds`? How many sigmas
-is the winner from the baseline? What does that say about what they wrote in `EXPECTS`?
+**Ask:** what did each axis do to the objective and to `train_seconds`? How far is the
+winner from the baseline, in points, and how far do they trust that difference, after
+step 3? What does it cost against the runs below it? What does that say about what they
+wrote in `EXPECTS`?
+
+The highest score is interesting, but accuracy is not the only axis a model is judged on.
+Set the runs against what they cost (`train_seconds`, the parameters, and in lesson 3 the
+FLOPs per image): the runs that no other run beats on both lie on the Pareto front, and
+along it the extra compute of the most accurate run is sometimes not worth what it adds.
+
+Read the losers too: which trials scored low, and what do they share? A run that failed
+where the student expected it to work is often the part of the study they learn most
+from.
 
 ```bash
 make optuna-dashboard
 ```
 
-Inside about two sigmas, the difference is not a result, whatever its sign. Every run logs
-more than the objective, for a question asked later.
+Every run logs more than the objective, for a question asked later.
 
 ## 7. Explain
 
@@ -133,17 +180,39 @@ walking past, in three minutes.
 make page LESSON=<N>
 ```
 
-It writes `artefacts/study-page/lesson<N>/index.html` and opens it; the student reads it
-in the browser. The template fills what the store holds: the line of their ideas, the
-architecture, the search space, the winner next to its baseline, a Design tab, and a tab
-per study. What is the student's own stands in `exercises/page.toml` of the lesson
-folder: `message`, `picture`, `surprised` and `next`. The script creates that file with
+It writes `artefacts/study-page/lesson<N>/index.html` and serves it on the student's own
+machine until Ctrl-C; the student reads it in the browser. Its tabs sit in a rail on
+the left. Overview holds their ideas as a tree of titles, each idea under the one it
+builds on, with what its winner moved from the idea it builds on (± its standard error)
+and from its own baseline; opened, an idea shows what it expected. No idea is judged:
+one that found nothing can teach as much as one that rose. Studies shows
+one study at a time, picked by its title: the idea, the architecture, the search space,
+the winner next to its baseline, the learning curves. Explore holds every finished trial
+of all their studies: the student sets two fields against each other and a third in
+colour, picks the studies, and filters (only the heads above 300k parameters, only the
+trials above 0.82, only those that logged recall). Scaling sets the score of every trial
+against the parameters of the head and against the FLOPs of training it, coloured by
+encoder, and shows the training curves (train and test loss) per size of the head. A
+view of Explore and every picture of Studies and Scaling can be starred; Starred gathers them all, and a switch on the
+Overview shows them there too. Stars are saved in `exercises/stars.json`, with their
+filters, so they are there again the next time the page opens; Design shows the design in Atlas. The pen beside the title of an opened idea edits that title
+in `page.toml`. `make page LESSON=<N> ARGS=--no-serve` opens the written file instead,
+and then a star or a title is not saved. What is the student's own stands in `exercises/page.toml` of the lesson
+folder: `message`, `picture`, `surprised` and `next`, and under `[titles]` a title of
+their own per study, by the study's name in study.py. The script creates that file with
 empty keys once the lesson has runs, and never writes it afterwards; an empty key shows
 as an open slot on the page. With no runs of the lesson in the store, `make page` stops
 and says to run the study first: that is step 5.
 
+The page is a starting point, not a form. A student who wants to see their runs another way
+(another picture, another comparison, a layout that tells their story better) is
+encouraged to build their own, better dashboard with Claude: from `scripts/study_page.py`
+or from scratch, on the same store (`artefacts/optuna/studies.db`). What keeps it honest
+stays: every score next to its baseline, and no axis that mixes two datasets. The student
+decides what it shows; you build what they ask for.
+
 This step is about a study of the student's own. When the page shows only the handed-out
-study (one box "handed out" in the line of ideas, no expectation, no design script), the
+study (one idea "handed out" in the tree, no expectation, no design script), the
 student has no study of their own yet: say so, and go with them to step 1. Do not
 interview them about the handed-out study.
 
@@ -157,10 +226,11 @@ interview them about the handed-out study.
 
 When the student cannot explain a part of the page, name that part and send them back to
 the step it belongs to: the blocks of the architecture and the Design tab to step 1, the
-shapes to step 2, the spread of the baseline to step 3, the axes and ranges and a study's
-idea and expectation in the line of ideas to step 4, a refusal or a missing trial to
-step 5, the winner in sigmas to step 6, and what a study builds on to step 9. The
-interview goes on once they can say it.
+shapes to step 2, how far a number can be trusted to step 3, the budget, the axes and
+ranges and a study's idea and expectation in the line of ideas to step 4, a refusal or a
+missing trial to step 5, the winner against the baseline and against its cost to step 6,
+and what a study builds on to step 9. The interview goes on once they can say it. A starred view is the student's own question to
+the trials: ask what they see in it, and do not star views for them.
 
 Write `exercises/page.toml` once, after the last question, in the student's own words:
 
@@ -204,5 +274,5 @@ make dashboard LESSON=<N>
 The class page shows the class's ideas with their names (`blissful-bee-18`). The name the
 student picks goes in `builds_on`, and a new idea is a new `STUDY`: back to step 1. The
 student defends the new design without you. The page of a class rehearsal,
-`presentations/lesson1-class-rehearsal.html`, shows what a class page looks like after
+`pages/huiswerk/lesson1-class-rehearsal.html`, shows what a class page looks like after
 three rounds.

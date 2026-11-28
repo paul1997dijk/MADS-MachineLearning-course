@@ -147,8 +147,11 @@ def test_the_architecture_is_the_note_and_an_artifact(store):
     trial = only_trial(log)
     assert trial.user_attrs["n_params"] == 4 * 3 + 3 + 3 * 2 + 2
     assert "Linear(4->3)" in trial.user_attrs["architecture"]
+    assert trial.user_attrs["flops_per_image"] == 2 * (4 * 3 + 3 * 2)
+    assert trial.user_attrs["latency_us"] > 0
     arch = json.loads(artifact(store, "architecture.json", trial))
     assert arch["n_params"] == trial.user_attrs["n_params"]
+    assert arch["flops_per_image"] == trial.user_attrs["flops_per_image"]
 
 
 def test_the_architecture_of_a_model_with_two_streams():
@@ -447,3 +450,15 @@ def test_a_study_on_macro_recall_passes_the_check(store, tmp_path):
     (out / sub.relpath()).parent.mkdir(parents=True)
     (out / sub.relpath()).write_text(sub.dump(), encoding="utf-8")
     assert check(out, [sub.relpath()], "sam", set()) == []
+
+
+def test_a_study_takes_its_space_back_in_another_order(store):
+    """A space is its axes: listing them in another order is the same space."""
+    log = StudyLog.search("lesson1-notebook", SPACE, store=store)
+    log.study.optimize(lambda t: 0.5, n_trials=1)
+    reordered = Space(dict(reversed(list(SPACE.axes.items()))))
+    assert reordered.line() != SPACE.line()
+    StudyLog.search("lesson1-notebook", reordered, store=store)
+    other = Space({**SPACE.axes, "lr": Float(1e-3, 1e-1, log=True)})
+    with pytest.raises(ValueError, match="another search space"):
+        StudyLog.search("lesson1-notebook", other, store=store)

@@ -1,6 +1,6 @@
 .PHONY: help study page share dashboard rehearsal optuna-dashboard check-lesson check-hf-auth publish-fashion publish-flowers publish-imdb publish-all list-caches \
         build-eurosat build-dtd build-lesson1 publish-eurosat publish-dtd publish-lesson1 \
-        build-heartbeats publish-heartbeats
+        build-heartbeats publish-heartbeats build-ecg-windows publish-ecg-windows
 
 # Publishing course caches to https://huggingface.co/pttrn-io
 #
@@ -80,7 +80,7 @@ optuna-dashboard:
 	uv run optuna-dashboard sqlite:///$(OPTUNA_DIR)/studies.db \
 		--artifact-dir $(OPTUNA_DIR)/artifacts --port $(OPTUNA_PORT) $(ARGS)
 
-# Your study over a design of your own: presentations/your-study.html, and
+# Your study over a design of your own: pages/huiswerk/your-study.html, and
 # docs/your-study.md for an assistant. Part 1 of the lesson's exercise notebook runs
 # first; it measures what one trial costs here.
 #
@@ -91,12 +91,16 @@ STUDY_SCRIPT = $(wildcard notebooks/$(or $(LESSON),1)_*/exercises/study.py)
 
 study:
 	@test -n "$(STUDY_SCRIPT)" || { echo "lesson $(or $(LESSON),1) has no exercises/study.py"; exit 2; }
+	uv run python -m hpo.exercise.ask $(STUDY_SCRIPT)
 	uv run $(STUDY_SCRIPT)
 
-# Your page of a lesson, from your own store: artefacts/study-page/lesson<N>/index.html.
-# What is yours on it comes from notebooks/<N>_*/exercises/page.toml.
+# Your page of a lesson, from your own store: artefacts/study-page/lesson<N>/index.html,
+# served on this machine until Ctrl-C. What is yours on it comes from
+# notebooks/<N>_*/exercises/page.toml, where a title you give a study is saved too; the
+# views you star are kept in exercises/stars.json.
 #
 #   make page LESSON=1
+#   make page LESSON=1 ARGS=--no-serve              # open the file, nothing is saved
 #   make page LESSON=1 ARGS="--submitted <login>"   # from a login's submitted runs
 
 page: check-lesson
@@ -196,6 +200,22 @@ publish-heartbeats: check-hf-auth
 			--train $$(ls -dt artefacts/*_heartbeats-$${ds}_train_raw_beat 2>/dev/null | head -1) \
 			--test  $$(ls -dt artefacts/*_heartbeats-$${ds}_test_raw_beat 2>/dev/null | head -1) || exit 1; \
 	done
+
+# ECG windows of 10 s from the MIT-BIH records, split by patient, with the annotated beats
+# and rhythms inside each window (scripts/build_ecg_window_cache.py).
+MITDB_SOURCE = artefacts/sources/mitdb
+
+$(MITDB_SOURCE):
+	uv run --with wfdb python -c "import wfdb; wfdb.dl_database('mitdb', '$(MITDB_SOURCE)')"
+
+build-ecg-windows: | $(MITDB_SOURCE)
+	uv run --with wfdb python scripts/build_ecg_window_cache.py
+
+publish-ecg-windows: check-hf-auth
+	uv run python scripts/publish_cache.py $(ARGS) \
+		--dataset ecg-mitbih-10s --card scripts/cards/ecg-mitbih-10s.md \
+		--train $$(ls -dt artefacts/*_ecg-mitbih-10s_train_raw_ecg 2>/dev/null | head -1) \
+		--test  $$(ls -dt artefacts/*_ecg-mitbih-10s_test_raw_ecg 2>/dev/null | head -1)
 
 publish-eurosat: check-hf-auth
 	@for enc in $(ENCODERS); do \

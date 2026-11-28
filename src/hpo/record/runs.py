@@ -7,7 +7,7 @@ writes on Optuna's studies and trials, in the shape the protocol asks:
 - a search is a study (`StudyLog.search`): every trial draws its params from the search
   space and reports its objective per epoch, so a pruner can stop it early; `record`
   writes what the trial was;
-- a run that is not a draw from a space (a baseline, an ablation, a winner rerun) is a
+- a run that is not a draw from a space (a baseline, a control, a winner rerun) is a
   trial in a second study (`StudyLog.runs` + `log`), with the params it was given and
   one value per repeat.
 
@@ -18,7 +18,8 @@ one idea, the trials of one space and one objective, and refuses another.
 Every trial carries, as user attrs, what the protocol asks of a run (`RunRecord`): its
 `run_id`, `role`, `session`, `dataset`, `train_seconds`, curves, every metric
 (`metrics`, `metrics_std`), the confusion over its repeats (`confusion`), and with an
-architecture the model's `n_params` and one-line `architecture`. The layer table goes
+architecture the model's `n_params`, its `flops_per_image` and `latency_us` (the cost of
+one image's forward pass) and its one-line `architecture`. The layer table goes
 along as the trial's note and the artifact `architecture.json`, the design script as
 the artifact `design.py`.
 """
@@ -68,7 +69,7 @@ warnings.filterwarnings("ignore", category=optuna.exceptions.ExperimentalWarning
 
 # What a run is for. The class view compares baselines with finals per student and reads
 # trials as the search space everyone explored.
-Role = Literal["baseline", "trial", "final", "ablation", "hypothesis"]
+Role = Literal["baseline", "trial", "final", "control", "hypothesis"]
 
 # One timestamp per execution of a notebook (this module is imported once, at the top):
 # every trial carries it as the user attr `session`, so a notebook run twice can be told
@@ -213,6 +214,11 @@ def _distribution(
     if name in choices and value in choices[name]:
         return CategoricalDistribution(list(choices[name]))
     return None
+
+
+def same_axes(held: str, given: str) -> bool:
+    """Two lines of `Space.line()` hold the same axes, in whatever order they are listed."""
+    return sorted(held.split(" | ")) == sorted(given.split(" | "))
 
 
 class StudyLog:
@@ -365,7 +371,8 @@ class StudyLog:
         searched = attrs.get("search_space")
         if (
             space is not None
-            and searched not in (None, space.line())
+            and searched is not None
+            and not same_axes(searched, space.line())
             and self.study.trials
         ):
             return (
@@ -393,6 +400,8 @@ class StudyLog:
         artifacts: dict[str, str] = {}
         if architecture is not None:
             trial.set_user_attr("n_params", architecture.n_params)
+            trial.set_user_attr("flops_per_image", architecture.flops_per_image)
+            trial.set_user_attr("latency_us", architecture.latency_us)
             trial.set_user_attr("architecture", architecture.signature)
             save_note(trial, architecture.note())
             artifacts["architecture.json"] = architecture.model_dump_json(indent=1)
@@ -467,9 +476,16 @@ class StudyLog:
         return trial.number
 
     def optimize(
-        self, objective: Callable[[optuna.Trial], float], n_trials: int
+        self,
+        objective: Callable[[optuna.Trial], float],
+        n_trials: int,
+        timeout: float | None = None,
     ) -> None:
-        self.study.optimize(objective, n_trials=n_trials, show_progress_bar=True)
+        """Run up to `n_trials` trials; past `timeout` seconds no new trial starts, and
+        the one running finishes."""
+        self.study.optimize(
+            objective, n_trials=n_trials, timeout=timeout, show_progress_bar=True
+        )
 
     def trials(self, *states: TrialState) -> list[FrozenTrial]:
         """The trials in `states`, every trial without."""
