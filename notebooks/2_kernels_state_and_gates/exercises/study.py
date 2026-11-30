@@ -22,9 +22,10 @@ import datasets
 import designs  # ty: ignore[import-not-found]  (a script's own folder is on sys.path)
 import optuna
 from designs import DESIGN  # ty: ignore[import-not-found]
-from harness import EPOCHS, HARNESS  # ty: ignore[import-not-found]
+from harness import HARNESS  # ty: ignore[import-not-found]
 from huggingface_hub.utils import disable_progress_bars as hub_quiet
 from loguru import logger
+from notebooktester import param
 from torch import Tensor, nn
 
 from hpo.exercise import Data, Exercise, Questions
@@ -33,28 +34,30 @@ from hpo.search import Config, Float, Space
 
 # What is your study called? Your first name, a dash, and what it studies, in lowercase
 # letters, digits and dashes: "sam-state-after-kernels".
-STUDY = "paul-two-beats-4-deep"
+STUDY = "paul-2-heartbeats-depth-4-epoch16"
 
 # What does your study investigate, in a few words of your own? Which idea does it build
 # on? Your first one builds on the exercise as handed out; after that, name an idea of
 # the class as the class page shows it: builds_on="blissful-bee-18".
 IDEA = Idea.of(
-    "whether a deeper model can get a higher macro recall and S recall",
-    # my second study of lesson 2: the learning rate with two heartbeats
-    builds_on="bright-capybara-42",
+    "Results varied greatly in the model with 8 epochs. "
+    "Can twice the training time help narrow down the results?",
+    # my third study of lesson 2: two heartbeats, depth 4, dropout searched
+    builds_on="frisky-fly-35",
 )
 
 # What do you expect to happen, and why? One line, written before you run. It is stored
 # with the study and never checked: it is there so the result can surprise you.
-EXPECTS = (
-    "I'm expecting a higher macro recall and S recall. To make sure the model doesn't "
-    "overfit I have introduced a dropout"
-)
+EXPECTS = "I'm expecting a less wide spread of results in trials"
 
 # Which metric does the search maximise? N is nine beats in ten, so "accuracy" rewards a
 # model that says N; "macro_recall" counts a missed S as much as a missed N. Every run
 # logs both, and every metric per class.
 OBJECTIVE = "macro_recall"
+
+# Every trial of this study and the ones after it trains 16 epochs, twice the handed-out
+# harness's 8; 1 when notebooktester runs it.
+EPOCHS = param(16, test=1)
 
 # Which axes does your search space search, and over which ranges? Every option of
 # designs.py (@option) needs an axis here: search it with Choice([False, True]), or fix it
@@ -89,7 +92,7 @@ SPACE = Space(
 )
 
 # How many minutes do you give this study, on this machine?
-MINUTES = 60
+MINUTES = 120
 
 # Every run of this study, the linear baseline too, gets the beat before in front.
 STUDY_HARNESS = replace(HARNESS, previous=True)
