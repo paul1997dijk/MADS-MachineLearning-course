@@ -30,34 +30,33 @@ from torch import Tensor, nn
 
 from hpo.exercise import Data, Exercise, Questions
 from hpo.record import Idea
-from hpo.search import Config, Float, Space
+from hpo.search import Choice, Config, Space
 
 # What is your study called? Your first name, a dash, and what it studies, in lowercase
 # letters, digits and dashes: "sam-state-after-kernels".
-STUDY = "paul-2-heartbeats-depth-4-epoch16"
+STUDY = "paul-2beats-excite"
 
 # What does your study investigate, in a few words of your own? Which idea does it build
 # on? Your first one builds on the exercise as handed out; after that, name an idea of
 # the class as the class page shows it: builds_on="blissful-bee-18".
 IDEA = Idea.of(
-    "Results varied greatly in the model with 8 epochs. "
-    "Can twice the training time help narrow down the results?",
-    # my third study of lesson 2: two heartbeats, depth 4, dropout searched
-    builds_on="frisky-fly-35",
+    "Whether a squeeze excite helps increase macro recall / recall S",
+    # my fourth study of lesson 2: two heartbeats, depth 4, 16 epochs
+    builds_on="chortling-zebra-66",
 )
 
 # What do you expect to happen, and why? One line, written before you run. It is stored
 # with the study and never checked: it is there so the result can surprise you.
-EXPECTS = "I'm expecting a less wide spread of results in trials"
+EXPECTS = "I expect a squeeze excite to diminish the macro recall and recall S"
 
 # Which metric does the search maximise? N is nine beats in ten, so "accuracy" rewards a
 # model that says N; "macro_recall" counts a missed S as much as a missed N. Every run
 # logs both, and every metric per class.
 OBJECTIVE = "macro_recall"
 
-# Every trial of this study and the ones after it trains 16 epochs, twice the handed-out
-# harness's 8; 1 when notebooktester runs it.
-EPOCHS = param(16, test=1)
+# Every trial trains 8 epochs, as in the handed-out harness; 1 when notebooktester runs
+# it. Study 4 tried 16: a narrower spread, but not the result I wanted.
+EPOCHS = param(8, test=1)
 
 # Which axes does your search space search, and over which ranges? Every option of
 # designs.py (@option) needs an axis here: search it with Choice([False, True]), or fix it
@@ -74,19 +73,20 @@ SPACE = Space(
         "downsample": "pool",
         "norm": "none",
         "sigma": 0.0,
-        # before the classifier, against overfitting
-        "dropout": Float(0.1, 0.5),
+        # before the classifier, against overfitting; fixed at trial 3 of study 4
+        "dropout": 0.19,
         # fixed where the first study found the highest S recall
         "parallel": False,
         "fold": False,
         "skip": True,
-        "excite": False,
+        # squeeze-excite on the channels of every block
+        "excite": Choice([False, True]),
         "state": True,
         "gate": False,
         # every class weighs as much in the loss: rather a false alarm than a missed S
         "class_weight": 1.0,
-        # the range where the second study found the highest S recall
-        "lr": Float(1.5e-4, 8.7e-4, log=True),
+        # fixed at trial 3 of study 4, the highest S recall there (0.319)
+        "lr": 4.35e-4,
         "epochs": EPOCHS,
     }
 )
