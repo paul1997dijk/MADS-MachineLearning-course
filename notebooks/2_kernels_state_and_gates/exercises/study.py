@@ -33,7 +33,7 @@ from hpo.search import Config, Float, Space
 
 # What is your study called? Your first name, a dash, and what it studies, in lowercase
 # letters, digits and dashes: "sam-state-after-kernels".
-STUDY = "name-your-study"
+STUDY = "paul-two-beats-4-deep"
 
 # What does your study investigate, in a few words of your own? Which idea does it build
 # on? Your first one builds on the exercise as handed out; after that, name an idea of
