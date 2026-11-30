@@ -33,22 +33,22 @@ from hpo.search import Config, Float, Space
 
 # What is your study called? Your first name, a dash, and what it studies, in lowercase
 # letters, digits and dashes: "sam-state-after-kernels".
-STUDY = "Paul-two-heart-beats-lr"
+STUDY = "name-your-study"
 
 # What does your study investigate, in a few words of your own? Which idea does it build
 # on? Your first one builds on the exercise as handed out; after that, name an idea of
 # the class as the class page shows it: builds_on="blissful-bee-18".
 IDEA = Idea.of(
-    "learning rates influence on S recall and macro recall",
-    # my first study of lesson 2: two heartbeats as the input
-    builds_on="furry-sardine-54",
+    "whether a deeper model can get a higher macro recall and S recall",
+    # my second study of lesson 2: the learning rate with two heartbeats
+    builds_on="bright-capybara-42",
 )
 
 # What do you expect to happen, and why? One line, written before you run. It is stored
 # with the study and never checked: it is there so the result can surprise you.
 EXPECTS = (
-    "I'm expecting a higher S recall with a low learning rate. This is what the last "
-    "study hinted at"
+    "I'm expecting a higher macro recall and S recall. To make sure the model doesn't "
+    "overfit I have introduced a dropout"
 )
 
 # Which metric does the search maximise? N is nine beats in ten, so "accuracy" rewards a
@@ -66,11 +66,13 @@ SPACE = Space(
         "previous": True,
         "kernel_size": 3,
         "width": 16,
-        "depth": 3,
+        # one block more than the earlier studies: 374 -> 187 -> 93 -> 46 -> 23 steps
+        "depth": 4,
         "downsample": "pool",
         "norm": "none",
         "sigma": 0.0,
-        "dropout": 0.0,
+        # before the classifier, against overfitting
+        "dropout": Float(0.1, 0.5),
         # fixed where the first study found the highest S recall
         "parallel": False,
         "fold": False,
@@ -80,8 +82,8 @@ SPACE = Space(
         "gate": False,
         # every class weighs as much in the loss: rather a false alarm than a missed S
         "class_weight": 1.0,
-        # the one searched axis, widened downwards from the first study's 3e-4
-        "lr": Float(1e-4, 3e-3, log=True),
+        # the range where the second study found the highest S recall
+        "lr": Float(1.5e-4, 8.7e-4, log=True),
         "epochs": EPOCHS,
     }
 )
