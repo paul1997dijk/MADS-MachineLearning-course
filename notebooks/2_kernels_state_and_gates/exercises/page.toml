@@ -7,7 +7,7 @@ message = "I changed the input to where 1 input object is made up of 2 heartbeat
 
 # A picture of your own, shown under the message: a path, relative to this folder, to an
 # .svg, a .png or an .html fragment. The beelddenker skill helps you find one.
-picture = "s-recall-per-trial.svg"
+picture = "page-picture.html"
 
 # What surprised you, against what you expected (EXPECTS in study.py)?
 surprised = "I expected recall to be higher as in the base model. It surprises me that parallel makes S recall worse. Additionally that the best S recall was not in the winning trial. Trial 17 ran an hour."
