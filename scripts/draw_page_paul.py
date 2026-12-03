@@ -17,7 +17,9 @@ How a design is drawn, the same for every lesson:
 - the stages: `DESIGN.trace` runs one example through that model and names every stage
   it runs, with the shape it gives. A stage whose `@option` axis is searched is orange
   and dashed. A run of stages that repeats (a block, `depth` times) is drawn once, in a
-  frame that says how often; the side column lists the shape after every repeat;
+  frame that says how often; the side column lists the shape after every repeat. A
+  stage that holds the loop (its code calls the repeated stages) is named at the top of
+  the frame, with the shape it gives out below it;
 - the parameter count: of the model built for every combination of the searched on/off
   stages.
 
@@ -31,6 +33,7 @@ What it writes into `notebooks/<lesson>/exercises/`:
 import argparse
 import html
 import importlib
+import inspect
 import itertools
 import re
 import sys
@@ -335,6 +338,16 @@ def doc_line(designs: ModuleType, stage: str) -> str:
     return doc.strip().splitlines()[0][:60] if doc.strip() else ""
 
 
+def calls(designs: ModuleType, stage: str, inner: list[str]) -> bool:
+    """Whether the code of `stage` calls one of the `inner` stages: then it holds them, and
+    the trace names it after them, since a stage is recorded when it returns."""
+    try:
+        source = inspect.getsource(getattr(designs.DESIGN.module, stage))
+    except (OSError, TypeError):
+        return False
+    return any(f"self.{name}(" in source for name in inner)
+
+
 def draw(s: Study, study: ModuleType, designs: ModuleType, harness: ModuleType) -> str:
     stage_axis = options_of(designs)
     options = set(stage_axis.values())
@@ -344,6 +357,16 @@ def draw(s: Study, study: ModuleType, designs: ModuleType, harness: ModuleType) 
     names = [t.stage for t in trace]
     start, length, times = repeat(names[1:])
     start += 1
+    # the stage right after the repeats that calls them holds the loop: its name goes on
+    # the frame, not in a box below it
+    after = start + length * times
+    holder = (
+        names[after]
+        if length
+        and after < len(names)
+        and calls(designs, names[after], names[start : start + length])
+        else None
+    )
 
     marker = "m-" + re.sub(r"[^a-z0-9-]", "", s.name)
     c = Canvas(marker)
@@ -371,7 +394,7 @@ def draw(s: Study, study: ModuleType, designs: ModuleType, harness: ModuleType) 
     while i < len(names):
         if length and i == start:
             top = c.y + 26
-            c.y += 40
+            c.y += 40 + (22 if holder else 0)  # room for the name of the holder
             for j in range(start, start + length):
                 stage_box(j, 80, 360)
                 if j < start + length - 1:
@@ -384,8 +407,31 @@ def draw(s: Study, study: ModuleType, designs: ModuleType, harness: ModuleType) 
             c.text(470, top + 18, f"× {times}", 13, 700, MUTED, "end")
             c.y = bottom
             last = start + length * times - 1
-            c.arrow(40, shape(trace[last].shape) + f" after {times}×")
             i = start + length * times
+            if holder:
+                k = kind_of(holder)
+                c.text(
+                    52,
+                    top + 18,
+                    holder
+                    + (
+                        f"  (@option {stage_axis[holder]}: searched)"
+                        if k == "searched"
+                        else ""
+                    ),
+                    13,
+                    700,
+                    ORANGE_INK if k == "searched" else BLUE,
+                    "start",
+                )
+                c.arrow(
+                    40,
+                    f"{shape(trace[i].shape)} out of {holder}"
+                    + f"  ({shape(trace[last].shape)} after {times}×)",
+                )
+                i += 1
+            else:
+                c.arrow(40, shape(trace[last].shape) + f" after {times}×")
             continue
         stage_box(i, w=400)
         if i < len(names) - 1:
