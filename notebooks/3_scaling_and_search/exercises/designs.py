@@ -24,6 +24,8 @@ The choices of this design, each a bet about the data:
   that neighbours belong together, as lesson 2 bet on a folded beat;
 - `conv_skip`: a skip around every conv block, `block(grid) + Conv1x1_stride4(grid)`, so
   what a block's convs lose can pass around them;
+- `conv_norm`: a BatchNorm after every conv and on the skip, before the add, as in
+  ResNet: it puts every channel on the same scale, so the block trains steadier;
 - `width`, `depth`: the hidden layers of the head;
 - `skip`: a projected skip around the hidden layers, `hidden + Projection(features)`
   (lesson 1's variant: the input and the hidden layer differ in width);
@@ -97,6 +99,7 @@ class Config:
     n_experts: int = 8
     kernel: bool = False
     conv_skip: bool = False  # a skip around every conv block
+    conv_norm: bool = False  # a BatchNorm after every conv and on the skip
     skip: bool = False
     gate: bool = False
     moe: bool = False
@@ -184,6 +187,7 @@ class Mix(nn.Module):
     second_convs: nn.ModuleList
     gelu: Activation
     skip_convs: nn.ModuleList
+    batchnorms: nn.ModuleDict
     dense: Head
     experts: SparseMoE
 
@@ -228,6 +232,17 @@ class Mix(nn.Module):
                         for i in range(config.conv_blocks)
                     ]
                 )
+            if config.conv_norm:
+                # as in ResNet: a BatchNorm2d after each conv, and on the skip before the
+                # add; each normalises every channel over the batch and the grid
+                where = ["conv1", "conv2"] + (["skip"] if config.conv_skip else [])
+                self.batchnorms = nn.ModuleDict(
+                    {
+                        f"{at}{i}": nn.BatchNorm2d(c)
+                        for i in range(config.conv_blocks)
+                        for at in where
+                    }
+                )
             h, w = height, breadth
             for _ in range(2 * config.conv_blocks):
                 h = (h + 2 * (k // 2) - k) // 2 + 1
@@ -263,10 +278,17 @@ class Mix(nn.Module):
     ) -> Float[Tensor, "batch {self.d_in}"]:
         for i in range(self.config.conv_blocks):
             block = self.conv1_stride2(grid, i)
+            if self.config.conv_norm:
+                block = self.batchnorm(block, f"conv1{i}")
             block = self.activate(block)
             block = self.conv2_stride2(block, i)
+            if self.config.conv_norm:
+                block = self.batchnorm(block, f"conv2{i}")
             if self.config.conv_skip:
-                block = block + self.conv_skip(grid, i)
+                skip = self.conv_skip(grid, i)
+                if self.config.conv_norm:
+                    skip = self.batchnorm(skip, f"skip{i}")
+                block = block + skip
             grid = block
         return grid.flatten(1)  # (batch, channels, h', w'), flattened
 
@@ -298,6 +320,14 @@ class Mix(nn.Module):
     ) -> Float[Tensor, "batch {self.channels} h2 w2"]:
         """Skip: 1 x 1 conv, stride 4, added to the block's output"""
         return self.skip_convs[i](grid)
+
+    @option("conv_norm")
+    @jaxtyped(typechecker=beartype)
+    def batchnorm(
+        self, grid: Float[Tensor, "batch {self.channels} h w"], at: str
+    ) -> Float[Tensor, "batch {self.channels} h w"]:
+        """BatchNorm2d: each channel to mean 0, spread 1"""
+        return self.batchnorms[at](grid)
 
     @jaxtyped(typechecker=beartype)
     def head(

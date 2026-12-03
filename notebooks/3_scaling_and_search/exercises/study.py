@@ -85,6 +85,7 @@ SPACE = Space(
         "kernel": True,
         "conv_blocks": 3,
         "conv_skip": True,
+        "conv_norm": True,
         "skip": False,
         "gate": False,
         "moe": False,
