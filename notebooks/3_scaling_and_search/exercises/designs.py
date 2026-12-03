@@ -177,7 +177,9 @@ class Mix(nn.Module):
     signature states the shape it takes and the shape it gives, in the widths this model
     was built with, and `@jaxtyped` checks that statement on every call."""
 
-    conv_blocks: nn.ModuleList
+    first_convs: nn.ModuleList
+    second_convs: nn.ModuleList
+    gelu: Activation
     dense: Head
     experts: SparseMoE
 
@@ -197,24 +199,20 @@ class Mix(nn.Module):
             # so each one halves both sides of the grid, and no pool follows
             k, c = config.kernel_size, config.channels
             self.channels = c
-            # one block is Conv2D -> GELU -> Conv2D; the first block reads the chosen
-            # vectors as channels, the next ones the `channels` of the block before
-            self.conv_blocks = nn.ModuleList(
+            # one block is Conv2D -> GELU -> Conv2D, each conv stride 2; the first conv of
+            # the first block reads the chosen vectors as channels, every other conv the
+            # `channels` of the conv before it
+            self.first_convs = nn.ModuleList(
                 [
-                    Serial(
-                        [
-                            Conv2D(
-                                self.n_in if i == 0 else c,
-                                c,
-                                k,
-                                stride=2,
-                                padding=k // 2,
-                            ),
-                            Activation("gelu"),
-                            Conv2D(c, c, k, stride=2, padding=k // 2),
-                        ]
-                    )
+                    Conv2D(self.n_in if i == 0 else c, c, k, stride=2, padding=k // 2)
                     for i in range(config.conv_blocks)
+                ]
+            )
+            self.gelu = Activation("gelu")
+            self.second_convs = nn.ModuleList(
+                [
+                    Conv2D(c, c, k, stride=2, padding=k // 2)
+                    for _ in range(config.conv_blocks)
                 ]
             )
             h, w = height, breadth
@@ -251,14 +249,31 @@ class Mix(nn.Module):
         self, grid: Float[Tensor, "batch c {self.height} {self.breadth}"]
     ) -> Float[Tensor, "batch {self.d_in}"]:
         for i in range(self.config.conv_blocks):
-            grid = self.conv_block(grid, i)
+            grid = self.conv1_stride2(grid, i)
+            grid = self.activate(grid)
+            grid = self.conv2_stride2(grid, i)
         return grid.flatten(1)  # (batch, channels, h', w'), flattened
 
     @jaxtyped(typechecker=beartype)
-    def conv_block(
+    def conv1_stride2(
         self, grid: Float[Tensor, "batch c h w"], i: int
     ) -> Float[Tensor, "batch {self.channels} h2 w2"]:
-        return self.conv_blocks[i](grid)  # each conv halves both sides of the grid
+        """Conv2D, stride 2: halves both sides of the grid"""
+        return self.first_convs[i](grid)
+
+    @jaxtyped(typechecker=beartype)
+    def activate(
+        self, grid: Float[Tensor, "batch {self.channels} h w"]
+    ) -> Float[Tensor, "batch {self.channels} h w"]:
+        """GELU"""
+        return self.gelu(grid)
+
+    @jaxtyped(typechecker=beartype)
+    def conv2_stride2(
+        self, grid: Float[Tensor, "batch {self.channels} h w"], i: int
+    ) -> Float[Tensor, "batch {self.channels} h2 w2"]:
+        """Conv2D, stride 2: halves both sides of the grid"""
+        return self.second_convs[i](grid)
 
     @jaxtyped(typechecker=beartype)
     def head(
