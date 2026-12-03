@@ -570,6 +570,26 @@ def stage_formulas(
     return lines
 
 
+def moe_formulas(moe: torch.nn.Module) -> list[str]:
+    """A mixture of experts (a module with a `router` and `experts`): the router's
+    softmax, the choice of the top k, and the formula of one expert."""
+    router = moe.router
+    experts = list(moe.experts)  # ty: ignore[invalid-argument-type]
+    k = int(getattr(moe, "k", 1))
+    n = len(experts)
+    weight = getattr(router, "weight", None)
+    dims = tuple(weight.shape) if isinstance(weight, torch.Tensor) else ()
+    choice = "i = argmax r" if k == 1 else f"i ∈ top-{k} of r"
+    lines = [
+        f"r = softmax(W_r x),  W_r ∈ {space(dims)}",
+        f"y = r_i · E_i(x),  {choice}  ({k} of {n} experts runs)",
+    ]
+    leaves = [m for m in experts[0].modules() if not list(m.children())]
+    for line in stage_formulas(leaves, None, ()):
+        lines.append("E_i:  " + line.replace("y = ", "E_i(x) = ", 1))
+    return lines
+
+
 def stage_ops(
     designs: ModuleType, model: torch.nn.Module, example: object
 ) -> list[tuple[tuple[int, ...] | None, list[torch.nn.Module]]]:
@@ -701,9 +721,16 @@ def draw(
             f"{s.name}: the layers per stage do not line up with the trace"
         )
 
+    moes = [
+        m for m in model.modules() if hasattr(m, "router") and hasattr(m, "experts")
+    ]
+
     def lines_of(i: int) -> list[str]:
         """The formulas of the stage at place `i` of the trace."""
         before, layers = ops[i - 1]
+        for moe in moes:
+            if any(layer is moe.router for layer in layers):
+                return moe_formulas(moe)
         return stage_formulas(
             layers, before, tuple(trace[i].shape), returned_formula(designs, names[i])
         )

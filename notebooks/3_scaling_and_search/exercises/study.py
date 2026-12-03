@@ -24,33 +24,27 @@ import datasets
 import designs  # ty: ignore[import-not-found]  (a script's own folder is on sys.path)
 import optuna
 from designs import DESIGN  # ty: ignore[import-not-found]
-from harness import EPOCHS, HARNESS  # ty: ignore[import-not-found]
+from harness import HARNESS  # ty: ignore[import-not-found]
 from huggingface_hub.utils import disable_progress_bars as hub_quiet
 from loguru import logger
 from torch import nn
 
 from hpo.exercise import Data, Exercise, Questions
 from hpo.record import Idea
-from hpo.search import Choice, Config, Space
+from hpo.search import Config, Space
 
 # What is your study called? Your first name, a dash, and what it studies, in lowercase
 # letters, digits and dashes: "sam-kernel-on-the-fold".
-STUDY = "paul-3kernel-loop-skip-added-plus-bn"
+STUDY = "paul-moe-plain"
 
 # What does your study investigate, in a few words of your own? `builds_on` names the
 # idea yours starts from: the exercise as handed out (below), or an idea of the class by
 # its name as `make dashboard LESSON=3` shows it: builds_on="blissful-bee-18".
-IDEA = Idea.of(
-    "the skip step, as used in literature helps the model be more accurate",
-    builds_on="funny-human-77",
-)
+IDEA = Idea.of("using a MoE", builds_on=Idea.handed_out(3).name)
 
 # What do you expect to happen, and why? One line, written before you run. It is stored
 # with the study and never checked: it is there so the result can surprise you.
-EXPECTS = (
-    "im expecting the skip to increase information retained which helps the model "
-    "train succesfully"
-)
+EXPECTS = "a MoE is a cheap (flops) way to get some accuracy"
 
 # Which metric does the search maximise? "accuracy", or "macro_recall" when every class
 # should count as much, however rare. Every run logs both, and every metric per class.
@@ -76,26 +70,26 @@ SPACE = Space(
         "encoder": "dinov2-small",
         "per_class": 250,
         "drop_domain": "none",
-        "form": "grid",
-        "input": Choice(["cls", "mean", "both"]),
-        "width": 16,
-        "depth": 2,
+        "form": "flat",
+        "input": "both",
+        "width": 32,
+        "depth": 1,
         "norm": "none",
         "dropout": 0.0,
-        "kernel": True,
-        "conv_blocks": 3,
-        "conv_skip": True,
-        "conv_norm": True,
+        "kernel": False,
+        "conv_skip": False,
+        "conv_norm": False,
         "skip": False,
         "gate": False,
-        "moe": False,
+        "moe": True,
+        "n_experts": 10,
         "lr": 1e-3,
-        "epochs": EPOCHS,
+        "epochs": 8,
     }
 )
 
 # How many minutes do you give this study, on this machine?
-MINUTES = 90
+MINUTES = 30
 
 logger.remove()
 logger.add(sys.stderr, level="WARNING")
