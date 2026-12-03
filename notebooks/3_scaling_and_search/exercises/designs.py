@@ -177,7 +177,7 @@ class Mix(nn.Module):
     signature states the shape it takes and the shape it gives, in the widths this model
     was built with, and `@jaxtyped` checks that statement on every call."""
 
-    kernels: Serial
+    conv_blocks: nn.ModuleList
     dense: Head
     experts: SparseMoE
 
@@ -196,16 +196,27 @@ class Mix(nn.Module):
             # each chosen vector is one channel of the grid; every conv has stride 2,
             # so each one halves both sides of the grid, and no pool follows
             k, c = config.kernel_size, config.channels
-            layers: list[nn.Module] = []
-            for block in range(config.conv_blocks):
-                layers += [
-                    Conv2D(
-                        self.n_in if block == 0 else c, c, k, stride=2, padding=k // 2
-                    ),
-                    Activation("gelu"),
-                    Conv2D(c, c, k, stride=2, padding=k // 2),
+            self.channels = c
+            # one block is Conv2D -> GELU -> Conv2D; the first block reads the chosen
+            # vectors as channels, the next ones the `channels` of the block before
+            self.conv_blocks = nn.ModuleList(
+                [
+                    Serial(
+                        [
+                            Conv2D(
+                                self.n_in if i == 0 else c,
+                                c,
+                                k,
+                                stride=2,
+                                padding=k // 2,
+                            ),
+                            Activation("gelu"),
+                            Conv2D(c, c, k, stride=2, padding=k // 2),
+                        ]
+                    )
+                    for i in range(config.conv_blocks)
                 ]
-            self.kernels = Serial(layers)
+            )
             h, w = height, breadth
             for _ in range(2 * config.conv_blocks):
                 h = (h + 2 * (k // 2) - k) // 2 + 1
@@ -237,9 +248,17 @@ class Mix(nn.Module):
     @option("kernel")
     @jaxtyped(typechecker=beartype)
     def kernel(
-        self, grid: Float[Tensor, "batch {self.n_in} {self.height} {self.breadth}"]
+        self, grid: Float[Tensor, "batch c {self.height} {self.breadth}"]
     ) -> Float[Tensor, "batch {self.d_in}"]:
-        return self.kernels(grid).flatten(1)  # (batch, channels, h', w'), flattened
+        for i in range(self.config.conv_blocks):
+            grid = self.conv_block(grid, i)
+        return grid.flatten(1)  # (batch, channels, h', w'), flattened
+
+    @jaxtyped(typechecker=beartype)
+    def conv_block(
+        self, grid: Float[Tensor, "batch c h w"], i: int
+    ) -> Float[Tensor, "batch {self.channels} h2 w2"]:
+        return self.conv_blocks[i](grid)  # each conv halves both sides of the grid
 
     @jaxtyped(typechecker=beartype)
     def head(
