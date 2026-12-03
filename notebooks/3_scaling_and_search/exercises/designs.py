@@ -17,9 +17,11 @@ The config a trial draws picks the subgraph that is built. `option` and `Design`
 The choices of this design, each a bet about the data:
 
 - `input`: the CLS vector, the patch mean, or both side by side;
-- `kernel`: the grid of the chosen vectors (`form="grid"`) read by a 2D kernel and a
-  pool; folded 16 x 24, numbers 24 apart in the vector are neighbours, and the kernel
-  bets that neighbours belong together, as lesson 2 bet on a folded beat;
+- `kernel`: the grid of the chosen vectors (`form="grid"`) read by `conv_blocks` blocks
+  of Conv2D -> GELU -> Conv2D, every conv with stride 2 and no pool: each conv halves
+  both sides of the grid (16 x 24 -> 1 x 1 after five), so the head reads few numbers;
+  folded 16 x 24, numbers 24 apart in the vector are neighbours, and the kernel bets
+  that neighbours belong together, as lesson 2 bet on a folded beat;
 - `width`, `depth`: the hidden layers of the head;
 - `skip`: a projected skip around the hidden layers, `hidden + Projection(features)`
   (lesson 1's variant: the input and the hidden layer differ in width);
@@ -66,7 +68,6 @@ from vectormesh.components import (
     Dense,
     Gate,
     NormKind,
-    Pool2D,
     Projection,
     Serial,
     SparseMoE,
@@ -89,7 +90,8 @@ class Config:
     dropout: float = 0.0
     channels: int = 8  # filters of the kernel
     kernel_size: int = 3
-    pool: Literal["max", "mean"] = "max"
+    pool: Literal["max", "mean"] = "max"  # unused since the kernel strides instead
+    conv_blocks: int = 3  # blocks of Conv2D -> GELU -> Conv2D, every conv stride 2
     n_experts: int = 8
     kernel: bool = False
     skip: bool = False
@@ -191,16 +193,24 @@ class Mix(nn.Module):
         self.rows = ROWS[config.input]
         self.n_in = len(self.rows)
         if config.kernel:
-            # each chosen vector is one channel of the grid; the pool halves both sides
-            k = config.kernel_size
-            self.kernels = Serial(
-                [
-                    Conv2D(self.n_in, config.channels, k, padding=k // 2),
+            # each chosen vector is one channel of the grid; every conv has stride 2,
+            # so each one halves both sides of the grid, and no pool follows
+            k, c = config.kernel_size, config.channels
+            layers: list[nn.Module] = []
+            for block in range(config.conv_blocks):
+                layers += [
+                    Conv2D(
+                        self.n_in if block == 0 else c, c, k, stride=2, padding=k // 2
+                    ),
                     Activation("gelu"),
-                    Pool2D(2, kind=config.pool),
+                    Conv2D(c, c, k, stride=2, padding=k // 2),
                 ]
-            )
-            self.d_in = config.channels * (height // 2) * (breadth // 2)
+            self.kernels = Serial(layers)
+            h, w = height, breadth
+            for _ in range(2 * config.conv_blocks):
+                h = (h + 2 * (k // 2) - k) // 2 + 1
+                w = (w + 2 * (k // 2) - k) // 2 + 1
+            self.d_in = c * h * w
         else:
             self.d_in = self.n_in * dim
         if config.moe:
@@ -229,7 +239,7 @@ class Mix(nn.Module):
     def kernel(
         self, grid: Float[Tensor, "batch {self.n_in} {self.height} {self.breadth}"]
     ) -> Float[Tensor, "batch {self.d_in}"]:
-        return self.kernels(grid).flatten(1)  # (batch, channels, h/2, w/2), flattened
+        return self.kernels(grid).flatten(1)  # (batch, channels, h', w'), flattened
 
     @jaxtyped(typechecker=beartype)
     def head(

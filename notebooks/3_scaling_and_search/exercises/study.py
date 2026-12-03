@@ -35,16 +35,20 @@ from hpo.search import Choice, Config, Float, Int, Space
 
 # What is your study called? Your first name, a dash, and what it studies, in lowercase
 # letters, digits and dashes: "sam-kernel-on-the-fold".
-STUDY = "name-your-study"
+STUDY = "paul-3-layers-conv-double-2stride"
 
 # What does your study investigate, in a few words of your own? `builds_on` names the
 # idea yours starts from: the exercise as handed out (below), or an idea of the class by
 # its name as `make dashboard LESSON=3` shows it: builds_on="blissful-bee-18".
-IDEA = Idea.of("say what your study investigates", builds_on=Idea.handed_out(3).name)
+IDEA = Idea.of(
+    "this idea studies the implementation of kernels and how that works on efficiency "
+    "of the model",
+    builds_on=Idea.handed_out(3).name,
+)
 
 # What do you expect to happen, and why? One line, written before you run. It is stored
 # with the study and never checked: it is there so the result can surprise you.
-EXPECTS = "say what you expect, and why"
+EXPECTS = "I'm not expecting anything as this is an exploratory study."
 
 # Which metric does the search maximise? "accuracy", or "macro_recall" when every class
 # should count as much, however rare. Every run logs both, and every metric per class.
@@ -70,13 +74,14 @@ SPACE = Space(
         "encoder": "dinov2-small",
         "per_class": Int(20, PER_CLASS_ALL, log=True),
         "drop_domain": "none",
-        "form": "flat",
+        "form": "grid",
         "input": Choice(["cls", "mean", "both"]),
         "width": Int(16, 256, log=True),
         "depth": Int(1, 2),
         "norm": "none",
         "dropout": Float(0.0, 0.3),
-        "kernel": False,
+        "kernel": True,
+        "conv_blocks": 3,
         "skip": False,
         "gate": False,
         "moe": False,
@@ -86,7 +91,7 @@ SPACE = Space(
 )
 
 # How many minutes do you give this study, on this machine?
-MINUTES = 30
+MINUTES = 60
 
 logger.remove()
 logger.add(sys.stderr, level="WARNING")

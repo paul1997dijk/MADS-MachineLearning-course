@@ -7,7 +7,7 @@ message = ""
 
 # A picture of your own, shown under the message: a path, relative to this folder, to an
 # .svg, a .png or an .html fragment. The beelddenker skill helps you find one.
-picture = ""
+picture = "page-picture.html"
 
 # What surprised you, against what you expected (EXPECTS in study.py)?
 surprised = ""
