@@ -24,31 +24,33 @@ import datasets
 import designs  # ty: ignore[import-not-found]  (a script's own folder is on sys.path)
 import optuna
 from designs import DESIGN  # ty: ignore[import-not-found]
-from harness import EPOCHS, HARNESS, PER_CLASS_ALL  # ty: ignore[import-not-found]
+from harness import EPOCHS, HARNESS  # ty: ignore[import-not-found]
 from huggingface_hub.utils import disable_progress_bars as hub_quiet
 from loguru import logger
 from torch import nn
 
 from hpo.exercise import Data, Exercise, Questions
 from hpo.record import Idea
-from hpo.search import Choice, Config, Float, Int, Space
+from hpo.search import Choice, Config, Space
 
 # What is your study called? Your first name, a dash, and what it studies, in lowercase
 # letters, digits and dashes: "sam-kernel-on-the-fold".
-STUDY = "paul-3-layers-conv-double-2stride"
+STUDY = "paul-3kernel-loop-skip-added"
 
 # What does your study investigate, in a few words of your own? `builds_on` names the
 # idea yours starts from: the exercise as handed out (below), or an idea of the class by
 # its name as `make dashboard LESSON=3` shows it: builds_on="blissful-bee-18".
 IDEA = Idea.of(
-    "this idea studies the implementation of kernels and how that works on efficiency "
-    "of the model",
-    builds_on=Idea.handed_out(3).name,
+    "the skip step, as used in literature helps the model be more accurate",
+    builds_on="funny-human-77",
 )
 
 # What do you expect to happen, and why? One line, written before you run. It is stored
 # with the study and never checked: it is there so the result can surprise you.
-EXPECTS = "I'm not expecting anything as this is an exploratory study."
+EXPECTS = (
+    "im expecting the skip to increase information retained which helps the model "
+    "train succesfully"
+)
 
 # Which metric does the search maximise? "accuracy", or "macro_recall" when every class
 # should count as much, however rare. Every run logs both, and every metric per class.
@@ -72,16 +74,17 @@ SPACE = Space(
     {
         "dataset": "mix7",
         "encoder": "dinov2-small",
-        "per_class": Int(20, PER_CLASS_ALL, log=True),
+        "per_class": 250,
         "drop_domain": "none",
         "form": "grid",
         "input": Choice(["cls", "mean", "both"]),
-        "width": Int(16, 256, log=True),
-        "depth": Int(1, 2),
+        "width": 16,
+        "depth": 2,
         "norm": "none",
-        "dropout": Float(0.0, 0.3),
+        "dropout": 0.0,
         "kernel": True,
         "conv_blocks": 3,
+        "conv_skip": True,
         "skip": False,
         "gate": False,
         "moe": False,
@@ -91,7 +94,7 @@ SPACE = Space(
 )
 
 # How many minutes do you give this study, on this machine?
-MINUTES = 60
+MINUTES = 90
 
 logger.remove()
 logger.add(sys.stderr, level="WARNING")

@@ -22,6 +22,8 @@ The choices of this design, each a bet about the data:
   both sides of the grid (16 x 24 -> 1 x 1 after five), so the head reads few numbers;
   folded 16 x 24, numbers 24 apart in the vector are neighbours, and the kernel bets
   that neighbours belong together, as lesson 2 bet on a folded beat;
+- `conv_skip`: a skip around every conv block, `block(grid) + Conv1x1_stride4(grid)`, so
+  what a block's convs lose can pass around them;
 - `width`, `depth`: the hidden layers of the head;
 - `skip`: a projected skip around the hidden layers, `hidden + Projection(features)`
   (lesson 1's variant: the input and the hidden layer differ in width);
@@ -94,6 +96,7 @@ class Config:
     conv_blocks: int = 3  # blocks of Conv2D -> GELU -> Conv2D, every conv stride 2
     n_experts: int = 8
     kernel: bool = False
+    conv_skip: bool = False  # a skip around every conv block
     skip: bool = False
     gate: bool = False
     moe: bool = False
@@ -180,6 +183,7 @@ class Mix(nn.Module):
     first_convs: nn.ModuleList
     second_convs: nn.ModuleList
     gelu: Activation
+    skip_convs: nn.ModuleList
     dense: Head
     experts: SparseMoE
 
@@ -215,6 +219,15 @@ class Mix(nn.Module):
                     for _ in range(config.conv_blocks)
                 ]
             )
+            if config.conv_skip:
+                # the skip around a block: a 1 x 1 conv with stride 4 takes the block's
+                # input to the shape of its output (two stride-2 convs shrink 4 x a side)
+                self.skip_convs = nn.ModuleList(
+                    [
+                        Conv2D(self.n_in if i == 0 else c, c, 1, stride=4)
+                        for i in range(config.conv_blocks)
+                    ]
+                )
             h, w = height, breadth
             for _ in range(2 * config.conv_blocks):
                 h = (h + 2 * (k // 2) - k) // 2 + 1
@@ -249,9 +262,12 @@ class Mix(nn.Module):
         self, grid: Float[Tensor, "batch c {self.height} {self.breadth}"]
     ) -> Float[Tensor, "batch {self.d_in}"]:
         for i in range(self.config.conv_blocks):
-            grid = self.conv1_stride2(grid, i)
-            grid = self.activate(grid)
-            grid = self.conv2_stride2(grid, i)
+            block = self.conv1_stride2(grid, i)
+            block = self.activate(block)
+            block = self.conv2_stride2(block, i)
+            if self.config.conv_skip:
+                block = block + self.conv_skip(grid, i)
+            grid = block
         return grid.flatten(1)  # (batch, channels, h', w'), flattened
 
     @jaxtyped(typechecker=beartype)
@@ -274,6 +290,14 @@ class Mix(nn.Module):
     ) -> Float[Tensor, "batch {self.channels} h2 w2"]:
         """Conv2D, stride 2: halves both sides of the grid"""
         return self.second_convs[i](grid)
+
+    @option("conv_skip")
+    @jaxtyped(typechecker=beartype)
+    def conv_skip(
+        self, grid: Float[Tensor, "batch c h w"], i: int
+    ) -> Float[Tensor, "batch {self.channels} h2 w2"]:
+        """Skip: 1 x 1 conv, stride 4, added to the block's output"""
+        return self.skip_convs[i](grid)
 
     @jaxtyped(typechecker=beartype)
     def head(
