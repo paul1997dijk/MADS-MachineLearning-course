@@ -26,9 +26,17 @@ How a design is drawn, the same for every lesson:
 - the parameter count: of the model built for every combination of the searched on/off
   stages.
 
+Every study is drawn twice, in the same layout: once in words (the name of every stage
+and the first line of its docstring) and once as formulas. For the formulas, the trace
+also records which torch layers run inside each stage (Conv2d, BatchNorm2d, GELU, Linear,
+...), with their weights' shapes, and writes each layer as its formula; a stage of several
+layers is written as one line per layer (`h1 = GELU(W1 x + b1)`), and a stage without
+layers by what it does to the shape.
+
 What it writes into `notebooks/<lesson>/exercises/`:
 
-- `model-<study>.svg` for every study;
+- `model-<study>.svg` (in words) and `model-<study>-math.svg` (as formulas) for every
+  study;
 - `page-picture.html`: per study the five runs with the highest `--rank` metric, then
   every drawing. If `page.toml` names no picture yet, it is set to this file.
 """
@@ -57,6 +65,7 @@ TOP = 5
 INK, MUTED, LINE, BLUE, PALE = "#1f2933", "#52606d", "#9aa5b1", "#3d5a80", "#eef3f8"
 ORANGE, ORANGE_BG, ORANGE_INK = "#d9822b", "#fff4e5", "#8a4b0f"
 MONO = "Consolas, ui-monospace, monospace"
+MATH = "Cambria Math, STIX Two Math, Latin Modern Math, Times New Roman, serif"
 WIDTH = 760
 TRUE, FALSE = "true", "false"
 
@@ -351,9 +360,254 @@ class Canvas:
             self.text(mid, self.y + h // 2 + 5, title, fill=ink)
         self.y += h
 
+    def formulas(
+        self, lines: list[str], kind: str = "plain", x: int = 60, w: int = 400
+    ) -> None:
+        """A box of formulas, one per line, in a math font."""
+        h = 25 + 19 * len(lines)
+        fill, stroke, ink, dash, sw = "#ffffff", BLUE, INK, "", "1.5"
+        if kind == "end":
+            fill = PALE
+        if kind == "searched":
+            fill, stroke, ink, dash, sw = (
+                ORANGE_BG,
+                ORANGE,
+                ORANGE_INK,
+                " stroke-dasharray='7 4'",
+                "2",
+            )
+        self.parts.append(
+            f"<rect x='{x}' y='{self.y}' width='{w}' height='{h}' rx='8' "
+            f"fill='{fill}' stroke='{stroke}' stroke-width='{sw}'{dash}/>"
+        )
+        for k, line in enumerate(lines):
+            self.text(
+                x + w // 2,
+                self.y + 28 + 19 * k,
+                line,
+                14,
+                fill=ink,
+                extra=f" font-family='{MATH}'",
+            )
+        self.y += h
+
 
 def shape(t: tuple[int, ...]) -> str:
     return "(B, " + ", ".join(str(n) for n in t[1:]) + ")" if t else "()"
+
+
+SUP = str.maketrans("0123456789", "⁰¹²³⁴⁵⁶⁷⁸⁹")
+SUB = str.maketrans("0123456789", "₀₁₂₃₄₅₆₇₈₉")
+
+
+def space(dims: tuple[int, ...] | torch.Size) -> str:
+    """ℝ with the dimensions as a superscript: ℝ⁸ˣ¹ˣ³ˣ³."""
+    return "ℝ" + "ˣ".join(str(d).translate(SUP) for d in dims)
+
+
+def sub(k: int) -> str:
+    return str(k).translate(SUB)
+
+
+def has_weights(mod: torch.nn.Module) -> bool:
+    return isinstance(
+        mod, torch.nn.Linear | torch.nn.Conv1d | torch.nn.Conv2d | torch.nn.Embedding
+    )
+
+
+def skipped(mod: torch.nn.Module) -> bool:
+    """A layer that does nothing here: the identity, or dropout with p = 0."""
+    return isinstance(mod, torch.nn.Identity) or (
+        isinstance(mod, torch.nn.Dropout) and mod.p == 0
+    )
+
+
+def conv_star(mod: torch.nn.Module) -> str:
+    stride = getattr(mod, "stride", (1,))[0]
+    return "∗" + (sub(stride) if stride != 1 else "")
+
+
+def wrap_name(mod: torch.nn.Module) -> str:
+    """The short name of a layer without weights, when it wraps another: GELU(...)."""
+    names = {
+        "BatchNorm1d": "BN",
+        "BatchNorm2d": "BN",
+        "LayerNorm": "LN",
+        "RMSNorm": "RMS",
+        "Dropout": "drop",
+        "MaxPool2d": "maxpool",
+        "AvgPool2d": "avgpool",
+    }
+    n = type(mod).__name__
+    return names.get(n, n)
+
+
+def definition(mod: torch.nn.Module, x: str = "x") -> list[str]:
+    """One layer on its own, as its formula."""
+    n = type(mod).__name__
+    if isinstance(mod, torch.nn.Conv1d | torch.nn.Conv2d):
+        return [f"y = W {conv_star(mod)} {x} + b", f"W ∈ {space(mod.weight.shape)}"]
+    if isinstance(mod, torch.nn.Linear):
+        return [f"y = W{x} + b", f"W ∈ {space(mod.weight.shape)}"]
+    if isinstance(mod, torch.nn.Embedding):
+        return [f"y = E[{x}]", f"E ∈ {space(mod.weight.shape)}"]
+    if isinstance(mod, torch.nn.BatchNorm1d | torch.nn.BatchNorm2d):
+        return ["y = γ·x̂ + β", f"x̂ = ({x} − μ) / σ"]
+    if isinstance(mod, torch.nn.LayerNorm):
+        return ["y = γ·x̂ + β", f"x̂ = ({x} − μ) / σ"]
+    if n == "RMSNorm":
+        return [f"y = γ·{x} / rms({x})"]
+    if isinstance(mod, torch.nn.GELU):
+        return [f"y = {x}·Φ({x})"]
+    if isinstance(mod, torch.nn.ReLU):
+        return [f"y = max(0, {x})"]
+    if isinstance(mod, torch.nn.SiLU):
+        return [f"y = {x}·σ({x})"]
+    if isinstance(mod, torch.nn.Sigmoid):
+        return [f"y = σ({x})"]
+    if isinstance(mod, torch.nn.Tanh):
+        return [f"y = tanh({x})"]
+    if isinstance(mod, torch.nn.Dropout):
+        return [f"y = m ⊙ {x} / (1 − p)", f"m ~ Bernoulli(1 − p), p = {mod.p:.2g}"]
+    pools = (
+        torch.nn.MaxPool1d,
+        torch.nn.AvgPool1d,
+        torch.nn.MaxPool2d,
+        torch.nn.AvgPool2d,
+    )
+    if isinstance(mod, pools):
+        k = mod.kernel_size if isinstance(mod.kernel_size, int) else mod.kernel_size[0]
+        how = "max" if "Max" in n else "mean"
+        window = f"{k}×{k}" if n.endswith("2d") else f"{k} steps"
+        return [f"y = {how} of {x} over {window}"]
+    if isinstance(mod, torch.nn.GRU | torch.nn.LSTM | torch.nn.RNN):
+        return [
+            f"h_t = {n}({x}_t, h_(t−1)),  t = 1 … T",
+            f"h_t ∈ {space((mod.hidden_size * (2 if mod.bidirectional else 1),))}",
+        ]
+    if n == "GaussianNoise":
+        return [f"y = {x} + ε,  ε ~ N(0, σ²)  (training only)", f"σ = {mod.sigma:g}"]
+    return [f"y = {n}({x})"]
+
+
+def returned_formula(designs: ModuleType, stage: str) -> str:
+    """The formula of a stage that returns a sum or a product of two of its arguments
+    (`return features + block`), or "" when its return line is something else."""
+    try:
+        tree = ast.parse(
+            textwrap.dedent(inspect.getsource(getattr(designs.DESIGN.module, stage)))
+        )
+    except (OSError, TypeError, SyntaxError):
+        return ""
+    ops: dict[str, str] = {"Add": "+", "Mult": "⊙", "Sub": "−"}
+    for node in ast.walk(tree):
+        if (
+            isinstance(node, ast.Return)
+            and isinstance(node.value, ast.BinOp)
+            and type(node.value.op).__name__ in ops
+            and isinstance(node.value.left, ast.Name)
+            and isinstance(node.value.right, ast.Name)
+        ):
+            left, right = node.value.left.id, node.value.right.id
+            return f"y = {left} {ops[type(node.value.op).__name__]} {right}"
+    return ""
+
+
+def stage_formulas(
+    ops: list[torch.nn.Module],
+    before: tuple[int, ...] | None,
+    after: tuple[int, ...],
+    returned: str = "",
+) -> list[str]:
+    """A stage as formulas: one layer as its definition; several layers as one line per
+    layer with weights, the layers without weights wrapped around it; no layers by what
+    the stage does to the shape."""
+    ops = [m for m in ops if not skipped(m)]
+    if not ops and returned:
+        return [returned]
+    if not ops:
+        if before is None:
+            return [f"y ∈ {space(after[1:])}"]
+        a, b = before[1:], after[1:]
+        if a == b:
+            return ["y = x"]
+        n_a, n_b = torch.Size(a).numel(), torch.Size(b).numel()
+        what = (
+            "y = vec(x)"
+            if n_a == n_b and len(b) == 1
+            else ("y = reshape(x)" if n_a == n_b else "y = x[:, S]  (a selection)")
+        )
+        return [what, f"{space(a)} → {space(b)}"]
+    if len(ops) == 1:
+        return definition(ops[0])
+    layers: list[list[torch.nn.Module]] = []
+    for m in ops:
+        if has_weights(m) or not layers:
+            layers.append([m])
+        else:
+            layers[-1].append(m)
+    lines, x = [], "x"
+    for k, layer in enumerate(layers, 1):
+        first, rest = layer[0], layer[1:]
+        if has_weights(first):
+            w = f"W{sub(k)}"
+            if isinstance(first, torch.nn.Conv1d | torch.nn.Conv2d):
+                expr = f"{w} {conv_star(first)} {x} + b{sub(k)}"
+            elif isinstance(first, torch.nn.Embedding):
+                expr = f"E{sub(k)}[{x}]"
+            else:
+                expr = f"{w}{x} + b{sub(k)}"
+            weight = first.weight
+            dims = tuple(weight.shape) if isinstance(weight, torch.Tensor) else ()
+            shape_note = f",  {w} ∈ {space(dims)}"
+        else:
+            expr, shape_note = f"{wrap_name(first)}({x})", ""
+        for m in rest:
+            expr = f"{wrap_name(m)}({expr})"
+        out = "y" if k == len(layers) else f"h{sub(k)}"
+        lines.append(f"{out} = {expr}{shape_note}")
+        x = out
+    return lines
+
+
+def stage_ops(
+    designs: ModuleType, model: torch.nn.Module, example: object
+) -> list[tuple[tuple[int, ...] | None, list[torch.nn.Module]]]:
+    """Per stage, in the order `DESIGN.trace` names them: the shape it took and the torch
+    layers that ran inside it (a stage that holds others gets theirs too)."""
+    log: list[torch.nn.Module] = []
+    handles = [
+        m.register_forward_hook(lambda mod, inp, out: log.append(mod))
+        for m in model.modules()
+        if not list(m.children())
+    ]
+    seen: list[tuple[tuple[int, ...] | None, list[torch.nn.Module]]] = []
+
+    def watch(stage):
+        def watched(*args, **kwargs):
+            at = len(log)
+            first = next((a for a in args if isinstance(a, torch.Tensor)), None)
+            out = stage(*args, **kwargs)
+            seen.append((tuple(first.shape) if first is not None else None, log[at:]))
+            return out
+
+        return watched
+
+    names = designs.DESIGN.stages()
+    for name in names:
+        object.__setattr__(model, name, watch(getattr(model, name)))
+    training = model.training
+    try:
+        model.eval()
+        with torch.no_grad():
+            model(example)
+    finally:
+        model.train(training)
+        for name in names:
+            object.__delattr__(model, name)
+        for h in handles:
+            h.remove()
+    return seen
 
 
 def doc_line(designs: ModuleType, stage: str) -> str:
@@ -423,13 +677,37 @@ def side_branch(
     return found if len(found) < len(pattern) else set()
 
 
-def draw(s: Study, study: ModuleType, designs: ModuleType, harness: ModuleType) -> str:
+def draw(
+    s: Study,
+    study: ModuleType,
+    designs: ModuleType,
+    harness: ModuleType,
+    math: bool = False,
+) -> str:
+    """The design of study `s`: in words, or with `math` as formulas."""
     stage_axis = options_of(designs)
     options = set(stage_axis.values())
     config = config_of(s, options)
     model, data = build(study, harness, config)
     trace = designs.DESIGN.trace(model, data.example)  # ty: ignore[missing-attribute]
     names = [t.stage for t in trace]
+    ops = (
+        stage_ops(designs, model, data.example)  # ty: ignore[missing-attribute]
+        if math
+        else []
+    )
+    if math and len(ops) != len(names) - 1:
+        raise RuntimeError(
+            f"{s.name}: the layers per stage do not line up with the trace"
+        )
+
+    def lines_of(i: int) -> list[str]:
+        """The formulas of the stage at place `i` of the trace."""
+        before, layers = ops[i - 1]
+        return stage_formulas(
+            layers, before, tuple(trace[i].shape), returned_formula(designs, names[i])
+        )
+
     start, length, times = repeat(names[1:])
     start += 1
     # the stage right after the repeats that calls them holds the loop: its name goes on
@@ -445,7 +723,7 @@ def draw(s: Study, study: ModuleType, designs: ModuleType, harness: ModuleType) 
     # the stages of one repeat that run beside the main path, by their place in it
     side = side_branch(designs, holder, names[start : start + length])
 
-    marker = "m-" + re.sub(r"[^a-z0-9-]", "", s.name)
+    marker = "m-" + re.sub(r"[^a-z0-9-]", "", s.name) + ("-math" if math else "")
     c = Canvas(marker)
 
     def kind_of(stage: str) -> str:
@@ -459,6 +737,9 @@ def draw(s: Study, study: ModuleType, designs: ModuleType, harness: ModuleType) 
     def stage_box(i: int, x: int = 60, w: int = 400) -> None:
         stage = names[i]
         k = kind_of(stage)
+        if math:
+            c.formulas(lines_of(i), k, x, w)
+            return
         title = stage + (
             f"  (@option {stage_axis[stage]}: searched)" if k == "searched" else ""
         )
@@ -468,7 +749,10 @@ def draw(s: Study, study: ModuleType, designs: ModuleType, harness: ModuleType) 
         """One repeat with a side branch: the main path in the left column, the side
         branch in a lane on the right, forked from the repeat's input and added back
         in a plus. Returns the bottom of the frame."""
-        mid, lane, lane_x, lane_w = 196, 415, 360, 110
+        if math:  # formulas need a wider lane
+            mid, lane, lane_x, lane_w, main_x, main_w = 182, 404, 330, 148, 48, 268
+        else:
+            mid, lane, lane_x, lane_w, main_x, main_w = 196, 415, 360, 110, 48, 296
         fork, first = top + 26, c.y
         main = [j for j in range(length) if j not in side]
         c.line([(260, top), (260, fork)])
@@ -478,14 +762,17 @@ def draw(s: Study, study: ModuleType, designs: ModuleType, harness: ModuleType) 
         # the side lane first, so the plus comes below its last box
         for n, j in enumerate(sorted(side)):
             stage = names[start + j]
-            c.box(stage, "", kind_of(stage), lane_x, lane_w)
+            if math:
+                c.formulas(lines_of(start + j), kind_of(stage), lane_x, lane_w)
+            else:
+                c.box(stage, "", kind_of(stage), lane_x, lane_w)
             if n < len(side) - 1:
                 c.line([(lane, c.y), (lane, c.y + 22)], head=True)
                 c.y += 24
         lane_bottom = c.y
         c.y = first
         for n, j in enumerate(main):
-            stage_box(start + j, 48, 296)
+            stage_box(start + j, main_x, main_w)
             if n < len(main) - 1:
                 c.arrow(24, shape(trace[start + j].shape), x=mid)
         c.arrow(
@@ -499,7 +786,10 @@ def draw(s: Study, study: ModuleType, designs: ModuleType, harness: ModuleType) 
         c.line([(mid, c.y), (mid, out), (260, out), (260, out + 14)])
         return out + 14
 
-    c.box("input", "one example of the data", "end")
+    if math:
+        c.formulas([f"x ∈ {space(tuple(trace[0].shape)[1:])}"], "end")
+    else:
+        c.box("input", "one example of the data", "end")
     c.arrow(34, shape(trace[0].shape))
     i = 1
     top = bottom = 0
@@ -624,9 +914,27 @@ def draw(s: Study, study: ModuleType, designs: ModuleType, harness: ModuleType) 
     head = (
         f"<rect width='{WIDTH}' height='{height + 30}' rx='14' fill='#fbfaf7'/>"
         f"<text x='40' y='40' font-size='20' font-weight='700' fill='{INK}'>{html.escape(s.name)}</text>"
-        f"<text x='40' y='64' font-size='13' fill='{MUTED}'>{html.escape(s.idea[:110])}</text>"
+        f"<text x='40' y='64' font-size='13' fill='{MUTED}'>"
+        f"{html.escape(('as formulas: ' if math else '') + s.idea[:110])}</text>"
     )
-    foot = f"<text x='40' y='{height + 14}' font-size='11' fill='{MUTED}'>{html.escape(legend[:150])}</text>"
+    lines = [legend[:150]]
+    if math:
+        lines = [
+            (
+                "∗ₛ: convolution with stride s.  Φ: the normal CDF.  ⊙: elementwise.  "
+                "x̂: x normalised; μ, σ: its mean and spread,"
+            ),
+            "per channel over the batch (BN) or per vector (LN).  Weights W ∈ ℝ^(out × in × "
+            "k × k); inside a frame, those of its first round.  "
+            + legend.split(". ", 1)[0]
+            + ".",
+        ]
+        height += 16
+    foot = "".join(
+        f"<text x='40' y='{height + 14 - 16 * (len(lines) - 1 - k)}' font-size='11' "
+        f"fill='{MUTED}'>{html.escape(line)}</text>"
+        for k, line in enumerate(lines)
+    )
     return (
         f"<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 {WIDTH} {height + 30}' "
         f"font-family='system-ui, -apple-system, Segoe UI, Roboto, sans-serif' role='img' "
@@ -737,13 +1045,16 @@ def main() -> None:
     found = studies(args.lesson, study, set(args.leave_out))
     drawings = []
     for s in found:
-        picture = draw(s, study, designs, harness)
-        (folder / f"model-{s.name}.svg").write_text(picture, encoding="utf-8")
-        drawings.append(picture)
-        print(
-            f"model-{s.name}.svg",
-            f"({len(s.trials)} trials)" if s.trials else "(not run yet)",
-        )
+        for math, suffix in ((False, ""), (True, "-math")):
+            picture = draw(s, study, designs, harness, math=math)
+            (folder / f"model-{s.name}{suffix}.svg").write_text(
+                picture, encoding="utf-8"
+            )
+            drawings.append(picture)
+            print(
+                f"model-{s.name}{suffix}.svg",
+                f"({len(s.trials)} trials)" if s.trials else "(not run yet)",
+            )
     (folder / "page-picture.html").write_text(
         page(found, drawings, args.rank), encoding="utf-8"
     )
