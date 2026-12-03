@@ -266,13 +266,13 @@ The check's comment on the pull request names each file with one of these proble
 | `the name <name> already stands for another idea` | Two different ideas got the same readable name. Change a word of the idea, give the study another name, and run it again. |
 | `study attr 'idea_author' is ...` | The idea names another author than the submitter. Run the study again from the student's own notebook; `artefacts/optuna/login` holds the login `hpo.record.store.Store` reads. |
 | `attr 'metrics': unknown metrics ...`, `... is a number between 0 and 1`, `... a class name is ...` | The run's metrics were not written by `hpo.measure.metrics`, or a class name holds characters the format does not accept. Log the run again through `hpo.measure.training.Training` and `StudyLog.log`; do not edit by hand. |
-| `study attr 'objective': ... is not one of ('accuracy', 'macro_recall')` | The study names an objective that is no scalar metric. Run the study again with `objective="accuracy"` or `"macro_recall"`. |
+| `study attr 'objective': ... is not one of ('accuracy', 'macro_recall', 'macro_f1')` | The study names an objective that is no scalar metric. Run the study again with `objective="accuracy"`, `"macro_recall"` or `"macro_f1"`. |
 | `the value ... is not the objective ... the attr 'metrics' logs` | The trial's value and its metrics disagree. Run it again; do not edit by hand. |
 | `study attr 'idea_id' is not the id ...`, `'idea_name' is not the name ...` | The idea's attrs were changed after the study was made. Run the study again; do not edit by hand. |
 | `param '<x>' is not a value of the distribution it names`, `... is a finite number`, `nested too deep`, `a key is there twice` | A run Optuna could not have written. Run it again from the notebook; do not edit by hand. |
 | `the change touches N files, more than 200` | Too much in one pull request. Submit per study (`--experiment`), one pull request at a time. |
 | `param key ...`, `attr key ...`, `study attr key ...`, `distribution key ...` | A name with characters the format does not accept (letters, digits, `_ - . /` and spaces only), or longer than 250. Rename it in the notebook and log the run again. |
-| `... is N bytes, limit 20000` (a param, attr or study attr) / `limit 256000` (an artifact) | A value larger than a submission carries. Log a smaller one; for a design script, keep only the architectures in it. |
+| `... is N bytes, limit 1000000` (a param, attr or study attr) / `limit 256000` (an artifact) | A value larger than a submission carries. Log a smaller one; for a design script, keep only the architectures in it. |
 | `only ('.json', '.txt', ...) files are submitted` | An artifact of another kind. Weights and data are never submitted; log only text artifacts. |
 | `experiment must be named lesson<N>-<lowercase-name>` | The study's name does not follow the convention. Name it like `lesson1-notebook` or `lesson1-study-<name>`. |
 | `a COMPLETE trial has a value` | A finished trial without a value. Run the trial again. |
