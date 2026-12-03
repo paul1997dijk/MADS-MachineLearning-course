@@ -20,6 +20,9 @@ How a design is drawn, the same for every lesson:
   frame that says how often; the side column lists the shape after every repeat. A
   stage that holds the loop (its code calls the repeated stages) is named at the top of
   the frame, with the shape it gives out below it;
+- a side branch inside a repeat (a stage whose result the holder adds onto the main
+  path, `block = block + skip`) is drawn in a lane beside the main path, forked from the
+  repeat's input and joined in a plus where it is added;
 - the parameter count: of the model built for every combination of the searched on/off
   stages.
 
@@ -31,12 +34,14 @@ What it writes into `notebooks/<lesson>/exercises/`:
 """
 
 import argparse
+import ast
 import html
 import importlib
 import inspect
 import itertools
 import re
 import sys
+import textwrap
 from dataclasses import dataclass
 from pathlib import Path
 from types import ModuleType
@@ -281,15 +286,33 @@ class Canvas:
             f"text-anchor='{anchor}'{w}{f}{extra}>{html.escape(s)}</text>"
         )
 
-    def arrow(self, length: int, label: str = "") -> None:
+    def line(self, points: list[tuple[int, int]], head: bool = False) -> None:
+        """A line through `points`, with an arrowhead at its end when `head`."""
+        at = " ".join(f"{x},{y}" for x, y in points)
+        end = f" marker-end='url(#{self.marker})'" if head else ""
+        self.parts.append(
+            f"<polyline points='{at}' fill='none' stroke='{MUTED}' "
+            f"stroke-width='1.5'{end}/>"
+        )
+
+    def plus(self, x: int, y: int) -> None:
+        """The add where two paths meet: a circle with a plus, centred on (x, y)."""
+        self.parts.append(
+            f"<circle cx='{x}' cy='{y}' r='10' fill='#ffffff' stroke='{BLUE}' "
+            f"stroke-width='1.5'/>"
+            f"<path d='M{x - 6},{y} H{x + 6} M{x},{y - 6} V{y + 6}' stroke='{BLUE}' "
+            f"stroke-width='1.5'/>"
+        )
+
+    def arrow(self, length: int, label: str = "", x: int = 260) -> None:
         y0, y1 = self.y, self.y + length - 2
         self.parts.append(
-            f"<line x1='260' y1='{y0}' x2='260' y2='{y1}' stroke='{MUTED}' "
+            f"<line x1='{x}' y1='{y0}' x2='{x}' y2='{y1}' stroke='{MUTED}' "
             f"stroke-width='1.5' marker-end='url(#{self.marker})'/>"
         )
         if label:
             self.text(
-                272,
+                x + 12,
                 (y0 + y1) // 2 + 5,
                 label,
                 12,
@@ -318,13 +341,14 @@ class Canvas:
             f"<rect x='{x}' y='{self.y}' width='{w}' height='{h}' rx='8' "
             f"fill='{fill}' stroke='{stroke}' stroke-width='{sw}'{dash}/>"
         )
+        mid = x + w // 2
         if sub:
-            self.text(260, self.y + 24, title, weight=600, fill=ink)
+            self.text(mid, self.y + 24, title, weight=600, fill=ink)
             self.text(
-                260, self.y + 44, sub, 12, fill=MUTED if kind != "searched" else ink
+                mid, self.y + 44, sub, 12, fill=MUTED if kind != "searched" else ink
             )
         else:
-            self.text(260, self.y + h // 2 + 5, title, fill=ink)
+            self.text(mid, self.y + h // 2 + 5, title, fill=ink)
         self.y += h
 
 
@@ -348,6 +372,57 @@ def calls(designs: ModuleType, stage: str, inner: list[str]) -> bool:
     return any(f"self.{name}(" in source for name in inner)
 
 
+def side_branch(
+    designs: ModuleType, holder: str | None, pattern: list[str]
+) -> set[int]:
+    """The places in `pattern` (the stages of one repeat) that run on a side branch: in
+    the code of `holder`, a stage whose result goes into a name that is then added onto
+    the main path (`block = block + skip`). Empty when the code shows no such add."""
+    if holder is None:
+        return set()
+    try:
+        tree = ast.parse(
+            textwrap.dedent(inspect.getsource(getattr(designs.DESIGN.module, holder)))
+        )
+    except (OSError, TypeError, SyntaxError):
+        return set()
+    called: list[
+        tuple[int, str, str]
+    ] = []  # (line, stage, the name its result goes into)
+    side: set[str] = set()
+    for node in ast.walk(tree):
+        if not (isinstance(node, ast.Assign) and len(node.targets) == 1):
+            continue
+        target, value = node.targets[0], node.value
+        if not isinstance(target, ast.Name):
+            continue
+        if (
+            isinstance(value, ast.Call)
+            and isinstance(value.func, ast.Attribute)
+            and isinstance(value.func.value, ast.Name)
+            and value.func.value.id == "self"
+        ):
+            called.append((node.lineno, value.func.attr, target.id))
+        if (
+            isinstance(value, ast.BinOp)
+            and isinstance(value.op, ast.Add)
+            and isinstance(value.left, ast.Name)
+            and isinstance(value.right, ast.Name)
+        ):
+            side |= {value.left.id, value.right.id} - {target.id}
+    called.sort()  # ast.walk is breadth first; the calls in the order of the code
+    found, at = set(), 0
+    for j, stage in enumerate(pattern):
+        while at < len(called) and called[at][1] != stage:
+            at += 1
+        if at == len(called):
+            return set()
+        if called[at][2] in side:
+            found.add(j)
+        at += 1
+    return found if len(found) < len(pattern) else set()
+
+
 def draw(s: Study, study: ModuleType, designs: ModuleType, harness: ModuleType) -> str:
     stage_axis = options_of(designs)
     options = set(stage_axis.values())
@@ -367,6 +442,8 @@ def draw(s: Study, study: ModuleType, designs: ModuleType, harness: ModuleType) 
         and calls(designs, names[after], names[start : start + length])
         else None
     )
+    # the stages of one repeat that run beside the main path, by their place in it
+    side = side_branch(designs, holder, names[start : start + length])
 
     marker = "m-" + re.sub(r"[^a-z0-9-]", "", s.name)
     c = Canvas(marker)
@@ -387,6 +464,41 @@ def draw(s: Study, study: ModuleType, designs: ModuleType, harness: ModuleType) 
         )
         c.box(title, doc_line(designs, stage), k, x, w)
 
+    def branched(top: int) -> int:
+        """One repeat with a side branch: the main path in the left column, the side
+        branch in a lane on the right, forked from the repeat's input and added back
+        in a plus. Returns the bottom of the frame."""
+        mid, lane, lane_x, lane_w = 196, 415, 360, 110
+        fork, first = top + 26, c.y
+        main = [j for j in range(length) if j not in side]
+        c.line([(260, top), (260, fork)])
+        c.line([(mid, fork), (lane, fork)])
+        c.line([(mid, fork), (mid, first - 2)], head=True)
+        c.line([(lane, fork), (lane, first - 2)], head=True)
+        # the side lane first, so the plus comes below its last box
+        for n, j in enumerate(sorted(side)):
+            stage = names[start + j]
+            c.box(stage, "", kind_of(stage), lane_x, lane_w)
+            if n < len(side) - 1:
+                c.line([(lane, c.y), (lane, c.y + 22)], head=True)
+                c.y += 24
+        lane_bottom = c.y
+        c.y = first
+        for n, j in enumerate(main):
+            stage_box(start + j, 48, 296)
+            if n < len(main) - 1:
+                c.arrow(24, shape(trace[start + j].shape), x=mid)
+        c.arrow(
+            max(24, lane_bottom + 14 - c.y), shape(trace[start + main[-1]].shape), x=mid
+        )
+        at = c.y + 10
+        c.plus(mid, at)
+        c.line([(lane, lane_bottom), (lane, at), (mid + 12, at)], head=True)
+        c.y = at + 10
+        out = c.y + 12
+        c.line([(mid, c.y), (mid, out), (260, out), (260, out + 14)])
+        return out + 14
+
     c.box("input", "one example of the data", "end")
     c.arrow(34, shape(trace[0].shape))
     i = 1
@@ -395,11 +507,14 @@ def draw(s: Study, study: ModuleType, designs: ModuleType, harness: ModuleType) 
         if length and i == start:
             top = c.y + 26
             c.y += 40 + (22 if holder else 0)  # room for the name of the holder
-            for j in range(start, start + length):
-                stage_box(j, 80, 360)
-                if j < start + length - 1:
-                    c.arrow(24, shape(trace[j].shape))
-            bottom = c.y + 18
+            if side:
+                bottom = branched(top)
+            else:
+                for j in range(start, start + length):
+                    stage_box(j, 80, 360)
+                    if j < start + length - 1:
+                        c.arrow(24, shape(trace[j].shape))
+                bottom = c.y + 18
             c.parts.append(
                 f"<rect x='36' y='{top}' width='448' height='{bottom - top}' rx='12' "
                 f"fill='none' stroke='{LINE}' stroke-width='1.5' stroke-dasharray='6 5'/>"
@@ -468,7 +583,7 @@ def draw(s: Study, study: ModuleType, designs: ModuleType, harness: ModuleType) 
         c.text(
             516,
             y,
-            f"Shape after each × ({names[start + length - 1]})",
+            f"Shape after each × ({'the add' if side else names[start + length - 1]})",
             12,
             700,
             anchor="start",
