@@ -797,6 +797,104 @@ def draw(
         )
         c.box(title, doc_line(designs, stage), k, x, w)
 
+    def expert_layers(leaves: list[torch.nn.Module]) -> None:
+        """One expert, layer by layer: its first hidden layer, the hidden layers after it
+        in a frame that says how often they repeat (orange when `depth` is searched, with
+        its range), and its own classifier if it has one."""
+        linears = [m for m in leaves if isinstance(m, torch.nn.Linear)]
+        if not linears:
+            c.box("one expert E_i", layer_words(leaves), "plain", 80, 360)
+            return
+        first = linears[0]
+        w = first.out_features
+        act = next(
+            (wrap_name(m) for m in leaves if not isinstance(m, torch.nn.Linear)), ""
+        )
+        last = linears[-1]
+        own = len(linears) > 1 and last.out_features != w
+        hidden = len(linears) - (1 if own else 0)  # = depth
+        depth_axis = s.axes.get("depth")
+        searched_depth = depth_axis is not None and depth_axis.searched
+        gelu = f" · {act}" if act else ""
+        # the first hidden layer
+        if math:
+            c.formulas(
+                [f"h₁ = {act}(W₁x + b₁),  W₁ ∈ {space((w, first.in_features))}"],
+                "plain",
+                80,
+                360,
+            )
+        else:
+            c.box(
+                "hidden layer 1",
+                f"Linear {first.in_features}→{w}{gelu}",
+                "plain",
+                80,
+                360,
+            )
+        # the hidden layers after it, drawn once in a frame
+        if searched_depth or hidden > 1:
+            c.arrow(18, "", x=260)
+            ftop = c.y
+            c.y += 24
+            if math:
+                c.formulas(
+                    [f"h_k = {act}(W_k h_(k−1) + b_k),  W_k ∈ {space((w, w))}"],
+                    "searched" if searched_depth else "plain",
+                    96,
+                    328,
+                )
+            else:
+                c.box(
+                    "hidden layers 2 … depth",
+                    f"Linear {w}→{w}{gelu}",
+                    "searched" if searched_depth else "plain",
+                    96,
+                    328,
+                )
+            fbottom = c.y + 8
+            ink = ORANGE if searched_depth else LINE
+            c.parts.append(
+                f"<rect x='86' y='{ftop}' width='348' height='{fbottom - ftop}' rx='10' "
+                f"fill='none' stroke='{ink}' stroke-width='1.3' stroke-dasharray='5 4'/>"
+            )
+            label = (
+                f"× (depth − 1),  depth: {depth_axis.text()}"
+                if searched_depth and depth_axis is not None
+                else f"× {hidden - 1}"
+            )
+            c.text(
+                96,
+                ftop + 16,
+                label,
+                11,
+                700,
+                ORANGE_INK if searched_depth else MUTED,
+                "start",
+            )
+            c.y = fbottom
+        # its own classifier
+        if own:
+            c.arrow(18, "", x=260)
+            if math:
+                c.formulas(
+                    [
+                        "E_i(x) = W_out h + b_out,  W_out ∈ "
+                        + space((last.out_features, w))
+                    ],
+                    "plain",
+                    80,
+                    360,
+                )
+            else:
+                c.box(
+                    "own classifier",
+                    f"Linear {w}→{last.out_features}",
+                    "plain",
+                    80,
+                    360,
+                )
+
     def moe_block(i: int, moe: torch.nn.Module) -> None:
         """A mixture of experts in a frame: a wide router, the experts as a row of small
         boxes (one lit: the router runs one expert per image), and a zoom on one
@@ -861,14 +959,12 @@ def draw(
             "start",
         )
         c.y = zoom
-        leaves = [m for m in experts[0].modules() if not list(m.children())]
+        leaves = [
+            m for m in experts[0].modules() if not list(m.children()) and not skipped(m)
+        ]
+        expert_layers(leaves)
+        c.y += 8
         if math:
-            lines = [
-                line.replace("y = ", "E_i(x) = ", 1)
-                for line in stage_formulas(leaves, None, ())
-            ]
-            c.formulas(lines, "plain", 80, 360)
-            c.y += 8
             c.text(
                 260,
                 c.y + 14,
@@ -878,12 +974,9 @@ def draw(
                 INK,
                 extra=f" font-family='{MATH}'",
             )
-            c.y += 22
         else:
-            c.box("one expert E_i", layer_words(leaves), "plain", 80, 360)
-            c.y += 8
             c.text(260, c.y + 14, "output: E_i(x) weighted by r_i", 12, None, MUTED)
-            c.y += 22
+        c.y += 22
         bottom = c.y + 6
         c.parts.append(
             f"<rect x='36' y='{top}' width='448' height='{bottom - top}' rx='12' "
