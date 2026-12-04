@@ -35,6 +35,8 @@ The choices of this design, each a bet about the data:
 - `moe`: `n_experts` heads behind a router that runs one of them per image (3.2);
 - `shared_classifier`: with `moe`, each expert is only the hidden layers and one
   classifier behind the router serves them all, as in Switch Transformer and Mixtral;
+- `layer_skip`: a skip around every hidden layer, as in ResNet (`h + layer(h)`), in the
+  head and in every expert;
 - `expert`: the kind of expert in one choice (`"own-8"`, `"shared-64"`), which sets
   `width` and `shared_classifier` together, so a search can couple them.
 
@@ -111,6 +113,45 @@ class Config:
     # with moe: the kind of expert in one choice, "own-8" or "shared-64": it sets
     # width and shared_classifier together ("" leaves both as they are)
     expert: str = ""
+    # a skip around every hidden layer, as in ResNet: h + layer(h), projected where the
+    # widths differ (the first layer)
+    layer_skip: bool = False
+
+
+class Residual(nn.Module):
+    """Hidden layers with a skip around every one, as in ResNet: `h + layer(h)`. Where a
+    layer changes the width (the first, from the features to `width`), the skip is a
+    projection of `h` to the new width."""
+
+    residual = True  # read by the drawing
+
+    def __init__(self, widths: list[int], norm: NormKind, dropout: float) -> None:
+        super().__init__()
+        self.layers = nn.ModuleList(
+            [Dense(a, b, norm=norm, dropout=dropout) for a, b in pairwise(widths)]
+        )
+        self.skips = nn.ModuleList(
+            [Projection(a, b) if a != b else nn.Identity() for a, b in pairwise(widths)]
+        )
+
+    def forward(self, h: Tensor) -> Tensor:
+        for layer, skip in zip(self.layers, self.skips, strict=True):
+            h = layer(h) + skip(h)
+        return h
+
+
+def hidden_layers(config: Config, d_in: int) -> nn.Module:
+    """The `depth` hidden layers of `width` from `d_in`: in a row, or with a skip around
+    every one when `layer_skip` is on."""
+    widths = [d_in] + [config.width] * config.depth
+    if config.layer_skip:
+        return Residual(widths, config.norm, config.dropout)
+    return Serial(
+        [
+            Dense(a, b, norm=config.norm, dropout=config.dropout)
+            for a, b in pairwise(widths)
+        ]
+    )
 
 
 class Head(nn.Module):
@@ -133,13 +174,7 @@ class Head(nn.Module):
         self.n_classes = n_classes
         # a Dense is Linear, Norm, GELU, Dropout; norm "none" and dropout 0 leave their
         # part in as the identity
-        widths = [d_in] + [config.width] * config.depth
-        self.block = Serial(
-            [
-                Dense(a, b, norm=config.norm, dropout=config.dropout)
-                for a, b in pairwise(widths)
-            ]
-        )
+        self.block = hidden_layers(config, d_in)
         # an optional stage's layers exist only in the subgraph that uses them, so
         # n_params counts what the trial trained
         if config.skip:
@@ -275,15 +310,8 @@ class Mix(nn.Module):
         if config.moe and config.shared_classifier:
             # as in Switch Transformer and Mixtral: each expert is only the hidden layers,
             # and one classifier behind the router serves all of them
-            widths = [self.d_in] + [config.width] * config.depth
             hiddens = [
-                Serial(
-                    [
-                        Dense(a, b, norm=config.norm, dropout=config.dropout)
-                        for a, b in pairwise(widths)
-                    ]
-                )
-                for _ in range(config.n_experts)
+                hidden_layers(config, self.d_in) for _ in range(config.n_experts)
             ]
             self.experts = SparseMoE(hiddens, self.d_in, config.width, k=1)
             self.shared = Projection(config.width, n_classes)
