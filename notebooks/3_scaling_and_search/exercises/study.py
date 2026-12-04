@@ -35,18 +35,20 @@ from hpo.search import Choice, Config, Space
 
 # What is your study called? Your first name, a dash, and what it studies, in lowercase
 # letters, digits and dashes: "sam-kernel-on-the-fold".
-STUDY = "paul-moe-width-experiment"
+STUDY = "paul-moe-shared-classifier"
 
 # What does your study investigate, in a few words of your own? `builds_on` names the
 # idea yours starts from: the exercise as handed out (below), or an idea of the class by
 # its name as `make dashboard LESSON=3` shows it: builds_on="blissful-bee-18".
 IDEA = Idea.of(
-    "im expecting this changes the entire pareto front", builds_on="ludicrous-clam-96"
+    "following the literature for less parameters in a moe might help with accuracy as "
+    "well",
+    builds_on="effulgent-kookabura-68",
 )
 
 # What do you expect to happen, and why? One line, written before you run. It is stored
 # with the study and never checked: it is there so the result can surprise you.
-EXPECTS = "im expecting this changes the entire pareto front"
+EXPECTS = "lower parameters and more accuracy"
 
 # Which metric does the search maximise? "accuracy", or "macro_recall" when every class
 # should count as much, however rare. Every run logs both, and every metric per class.
@@ -74,7 +76,7 @@ SPACE = Space(
         "drop_domain": "none",
         "form": "flat",
         "input": "both",
-        "width": Choice([8, 16, 32, 64, 128]),
+        "width": Choice([8, 16, 32, 64]),
         "depth": 1,
         "norm": "none",
         "dropout": 0.0,
@@ -84,6 +86,7 @@ SPACE = Space(
         "skip": False,
         "gate": False,
         "moe": True,
+        "shared_classifier": True,
         "n_experts": 10,
         "lr": 1e-3,
         "epochs": 8,

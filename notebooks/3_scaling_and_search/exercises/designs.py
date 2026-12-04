@@ -32,7 +32,9 @@ The choices of this design, each a bet about the data:
 - `gate`: a gate on the output of the hidden layers (lesson 2);
 - `norm`, `dropout`: a norm and dropout in every hidden layer; dropout sets a share of
   the hidden numbers to zero at random while training;
-- `moe`: `n_experts` heads behind a router that runs one of them per image (3.2).
+- `moe`: `n_experts` heads behind a router that runs one of them per image (3.2);
+- `shared_classifier`: with `moe`, each expert is only the hidden layers and one
+  classifier behind the router serves them all, as in Switch Transformer and Mixtral.
 
 In a shape, `*form` stands for any number of axes: `"batch 2 *form"` is `(batch, 2, 384)`
 from the flat loader and `(batch, 2, 16, 24)` from the grid.
@@ -103,6 +105,7 @@ class Config:
     skip: bool = False
     gate: bool = False
     moe: bool = False
+    shared_classifier: bool = False  # with moe: experts share one classifier
 
 
 class Head(nn.Module):
@@ -190,6 +193,7 @@ class Mix(nn.Module):
     batchnorms: nn.ModuleDict
     dense: Head
     experts: SparseMoE
+    shared: Projection
 
     def __init__(
         self, config: Config, dim: int, height: int, breadth: int, n_classes: int
@@ -250,7 +254,23 @@ class Mix(nn.Module):
             self.d_in = c * h * w
         else:
             self.d_in = self.n_in * dim
-        if config.moe:
+        self.width = config.width
+        if config.moe and config.shared_classifier:
+            # as in Switch Transformer and Mixtral: each expert is only the hidden layers,
+            # and one classifier behind the router serves all of them
+            widths = [self.d_in] + [config.width] * config.depth
+            hiddens = [
+                Serial(
+                    [
+                        Dense(a, b, norm=config.norm, dropout=config.dropout)
+                        for a, b in pairwise(widths)
+                    ]
+                )
+                for _ in range(config.n_experts)
+            ]
+            self.experts = SparseMoE(hiddens, self.d_in, config.width, k=1)
+            self.shared = Projection(config.width, n_classes)
+        elif config.moe:
             # n_experts heads; the router reads the features and runs one head per image
             heads = [
                 Head(config, self.d_in, n_classes) for _ in range(config.n_experts)
@@ -342,6 +362,21 @@ class Mix(nn.Module):
     ) -> Float[Tensor, "batch {self.n_classes}"]:
         return self.experts(features)
 
+    @option("shared_classifier")
+    @jaxtyped(typechecker=beartype)
+    def moe_hidden(
+        self, features: Float[Tensor, "batch {self.d_in}"]
+    ) -> Float[Tensor, "batch {self.width}"]:
+        """MoE of hidden layers: the router runs one expert per image"""
+        return self.experts(features)
+
+    @jaxtyped(typechecker=beartype)
+    def shared_classify(
+        self, hidden: Float[Tensor, "batch {self.width}"]
+    ) -> Float[Tensor, "batch {self.n_classes}"]:
+        """The classifier, shared by every expert"""
+        return self.shared(hidden)
+
     @jaxtyped(typechecker=beartype)
     def forward(
         self, image: Float[Tensor, "batch 2 *form"]
@@ -356,6 +391,8 @@ class Mix(nn.Module):
             features = self.kernel(chosen)
         else:
             features = self.flatten(chosen)
+        if self.config.moe and self.config.shared_classifier:
+            return self.shared_classify(self.moe_hidden(features))
         if self.config.moe:
             return self.moe(features)
         return self.head(features)
