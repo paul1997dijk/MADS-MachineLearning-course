@@ -797,7 +797,7 @@ def draw(
         )
         c.box(title, doc_line(designs, stage), k, x, w)
 
-    def expert_layers(leaves: list[torch.nn.Module]) -> None:
+    def expert_layers(leaves: list[torch.nn.Module], residual: bool = False) -> None:
         """One expert, layer by layer: its first hidden layer, the hidden layers after it
         in a frame that says how often they repeat (orange when `depth` is searched, with
         its range), and its own classifier if it has one."""
@@ -807,19 +807,33 @@ def draw(
             return
         first = linears[0]
         w = first.out_features
-        act = next(
-            (wrap_name(m) for m in leaves if not isinstance(m, torch.nn.Linear)), ""
-        )
+        # what wraps a hidden layer's Linear, in order: LN, GELU, ...
+        wraps = []
+        for m in leaves[leaves.index(first) + 1 :]:
+            if isinstance(m, torch.nn.Linear):
+                break
+            wraps.append(wrap_name(m))
+
+        def wrapped(inner: str) -> str:
+            for name in wraps:
+                inner = f"{name}({inner})"
+            return inner
+
         last = linears[-1]
         own = len(linears) > 1 and last.out_features != w
         hidden = len(linears) - (1 if own else 0)  # = depth
         depth_axis = s.axes.get("depth")
         searched_depth = depth_axis is not None and depth_axis.searched
-        gelu = f" · {act}" if act else ""
+        gelu = "".join(f" · {name}" for name in wraps)
+        plus_first = ",  + projected skip" if residual else ""
+        plus_next = ",  + skip" if residual else ""
         # the first hidden layer
         if math:
             c.formulas(
-                [f"h₁ = {act}(W₁x + b₁),  W₁ ∈ {space((w, first.in_features))}"],
+                [
+                    f"h₁ = {wrapped('W₁x + b₁')}" + (" + P x" if residual else ""),
+                    f"W₁{', P' if residual else ''} ∈ {space((w, first.in_features))}",
+                ],
                 "plain",
                 80,
                 360,
@@ -827,7 +841,7 @@ def draw(
         else:
             c.box(
                 "hidden layer 1",
-                f"Linear {first.in_features}→{w}{gelu}",
+                f"Linear {first.in_features}→{w}{gelu}{plus_first}",
                 "plain",
                 80,
                 360,
@@ -839,7 +853,11 @@ def draw(
             c.y += 24
             if math:
                 c.formulas(
-                    [f"h_k = {act}(W_k h_(k−1) + b_k),  W_k ∈ {space((w, w))}"],
+                    [
+                        f"h_k = {wrapped('W_k h_(k−1) + b_k')}"
+                        + (" + h_(k−1)" if residual else ""),
+                        f"W_k ∈ {space((w, w))}",
+                    ],
                     "searched" if searched_depth else "plain",
                     96,
                     328,
@@ -847,7 +865,7 @@ def draw(
             else:
                 c.box(
                     "hidden layers 2 … depth",
-                    f"Linear {w}→{w}{gelu}",
+                    f"Linear {w}→{w}{gelu}{plus_next}",
                     "searched" if searched_depth else "plain",
                     96,
                     328,
@@ -959,10 +977,20 @@ def draw(
             "start",
         )
         c.y = zoom
+        expert = experts[0]
+        residual = any(getattr(m, "residual", False) for m in expert.modules())
+        projections = {
+            id(leaf)
+            for m in expert.modules()
+            if getattr(m, "residual", False)
+            for leaf in m.skips.modules()
+        }
         leaves = [
-            m for m in experts[0].modules() if not list(m.children()) and not skipped(m)
+            m
+            for m in expert.modules()
+            if not list(m.children()) and not skipped(m) and id(m) not in projections
         ]
-        expert_layers(leaves)
+        expert_layers(leaves, residual)
         c.y += 8
         if math:
             c.text(
@@ -1173,8 +1201,13 @@ def draw(
     head = (
         f"<rect width='{WIDTH}' height='{height + 30}' rx='14' fill='#fbfaf7'/>"
         f"<text x='40' y='40' font-size='20' font-weight='700' fill='{INK}'>{html.escape(s.name)}</text>"
-        f"<text x='40' y='64' font-size='13' fill='{MUTED}'>"
-        f"{html.escape(('as formulas: ' if math else '') + s.idea[:110])}</text>"
+        + "".join(
+            f"<text x='40' y='{64 + 16 * k}' font-size='13' fill='{MUTED}'>"
+            f"{html.escape(line)}</text>"
+            for k, line in enumerate(
+                textwrap.wrap(("as formulas: " if math else "") + s.idea, 100)[:2]
+            )
+        )
     )
     lines = [legend[:150]]
     if math:
