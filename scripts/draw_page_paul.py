@@ -20,6 +20,9 @@ How a design is drawn, the same for every lesson:
   frame that says how often; the side column lists the shape after every repeat. A
   stage that holds the loop (its code calls the repeated stages) is named at the top of
   the frame, with the shape it gives out below it;
+- a mixture of experts (a module with a `router` and `experts`) is drawn in a frame: a
+  wide router, the experts as a row of small boxes with the chosen one lit, and a zoom on
+  one expert (its layers, or its formulas);
 - a side branch inside a repeat (a stage whose result the holder adds onto the main
   path, `block = block + skip`) is drawn in a lane beside the main path, forked from the
   repeat's input and joined in a plus where it is added;
@@ -570,6 +573,24 @@ def stage_formulas(
     return lines
 
 
+def layer_words(layers: list[torch.nn.Module]) -> str:
+    """Layers in a row, in words: `Linear 768→32 · GELU · Linear 32→321`."""
+    out = []
+    for m in layers:
+        if skipped(m):
+            continue
+        if isinstance(m, torch.nn.Linear):
+            out.append(f"Linear {m.in_features}→{m.out_features}")
+        elif isinstance(m, torch.nn.Conv1d | torch.nn.Conv2d):
+            k, st = m.kernel_size[0], m.stride[0]
+            out.append(f"Conv {m.in_channels}→{m.out_channels} {k}×{k}/{st}")
+        elif isinstance(m, torch.nn.Dropout):
+            out.append(f"Dropout {m.p:.2g}")
+        else:
+            out.append(wrap_name(m))
+    return " · ".join(out)
+
+
 def moe_formulas(moe: torch.nn.Module) -> list[str]:
     """A mixture of experts (a module with a `router` and `experts`): the router's
     softmax, the choice of the top k, and the formula of one expert."""
@@ -711,12 +732,8 @@ def draw(
     model, data = build(study, harness, config)
     trace = designs.DESIGN.trace(model, data.example)  # ty: ignore[missing-attribute]
     names = [t.stage for t in trace]
-    ops = (
-        stage_ops(designs, model, data.example)  # ty: ignore[missing-attribute]
-        if math
-        else []
-    )
-    if math and len(ops) != len(names) - 1:
+    ops = stage_ops(designs, model, data.example)  # ty: ignore[missing-attribute]
+    if len(ops) != len(names) - 1:
         raise RuntimeError(
             f"{s.name}: the layers per stage do not line up with the trace"
         )
@@ -724,6 +741,14 @@ def draw(
     moes = [
         m for m in model.modules() if hasattr(m, "router") and hasattr(m, "experts")
     ]
+
+    def moe_at(i: int) -> torch.nn.Module | None:
+        """The mixture of experts the stage at place `i` runs, if it runs one."""
+        _, layers = ops[i - 1]
+        for moe in moes:
+            if any(layer is moe.router for layer in layers):
+                return moe
+        return None
 
     def lines_of(i: int) -> list[str]:
         """The formulas of the stage at place `i` of the trace."""
@@ -771,6 +796,116 @@ def draw(
             f"  (@option {stage_axis[stage]}: searched)" if k == "searched" else ""
         )
         c.box(title, doc_line(designs, stage), k, x, w)
+
+    def moe_block(i: int, moe: torch.nn.Module) -> None:
+        """A mixture of experts in a frame: a wide router, the experts as a row of small
+        boxes (one lit: the router runs one expert per image), and a zoom on one
+        expert, its layers or its formulas."""
+        experts = list(moe.experts)  # ty: ignore[invalid-argument-type]
+        n, k = len(experts), int(getattr(moe, "k", 1))
+        router = moe.router
+        r_in = int(getattr(router, "in_features", 0))
+        stage = names[i]
+        kind = kind_of(stage)
+        top = c.y + 8
+        c.y = top + 30
+        if math:
+            weight = getattr(router, "weight", None)
+            dims = tuple(weight.shape) if isinstance(weight, torch.Tensor) else ()
+            choice = "i = argmax r" if k == 1 else f"i ∈ top-{k} of r"
+            c.formulas(
+                [f"r = softmax(W_r x),  W_r ∈ {space(dims)}", choice], kind, 60, 400
+            )
+        else:
+            c.box(
+                "router",
+                f"Linear {r_in}→{n}, softmax: picks {k} of {n} experts per image",
+                kind,
+                60,
+                400,
+            )
+        # the fan from the router to every expert
+        shown = min(n, 12)
+        gap = 4
+        w_e = (400 - gap * (shown - 1)) // shown
+        xs = [60 + j * (w_e + gap) for j in range(shown)]
+        mids = [x + w_e // 2 for x in xs]
+        bar, row = c.y + 14, c.y + 32
+        c.line([(260, c.y), (260, bar)])
+        c.line([(mids[0], bar), (mids[-1], bar)])
+        lit = min(2, shown - 1)  # the expert drawn as chosen: any one would do
+        for j, (x, mid) in enumerate(zip(xs, mids, strict=True)):
+            c.line([(mid, bar), (mid, row - 2)], head=True)
+            on = j == lit
+            c.parts.append(
+                f"<rect x='{x}' y='{row}' width='{w_e}' height='34' rx='6' "
+                f"fill='{PALE if on else '#ffffff'}' stroke='{BLUE if on else LINE}' "
+                f"stroke-width='{2 if on else 1.2}'/>"
+            )
+            label = "…" if (n > shown and j == shown - 1) else f"E{sub(j + 1)}"
+            c.text(mid, row + 22, label, 12, 700 if on else None, INK if on else MUTED)
+        c.y = row + 34
+        # the zoom on the chosen expert
+        zoom = c.y + 34
+        c.parts.append(
+            f"<line x1='{mids[lit]}' y1='{c.y}' x2='{mids[lit]}' y2='{zoom}' "
+            f"stroke='{BLUE}' stroke-width='1.2' stroke-dasharray='3 3'/>"
+        )
+        c.text(
+            mids[lit] + 8,
+            c.y + 21,
+            f"{k} of {n} runs per image; each expert:",
+            11,
+            None,
+            MUTED,
+            "start",
+        )
+        c.y = zoom
+        leaves = [m for m in experts[0].modules() if not list(m.children())]
+        if math:
+            lines = [
+                line.replace("y = ", "E_i(x) = ", 1)
+                for line in stage_formulas(leaves, None, ())
+            ]
+            c.formulas(lines, "plain", 80, 360)
+            c.y += 8
+            c.text(
+                260,
+                c.y + 14,
+                "y = r_i · E_i(x)",
+                14,
+                None,
+                INK,
+                extra=f" font-family='{MATH}'",
+            )
+            c.y += 22
+        else:
+            c.box("one expert E_i", layer_words(leaves), "plain", 80, 360)
+            c.y += 8
+            c.text(260, c.y + 14, "output: E_i(x) weighted by r_i", 12, None, MUTED)
+            c.y += 22
+        bottom = c.y + 6
+        c.parts.append(
+            f"<rect x='36' y='{top}' width='448' height='{bottom - top}' rx='12' "
+            f"fill='none' stroke='{ORANGE if kind == 'searched' else LINE}' "
+            f"stroke-width='1.5' stroke-dasharray='6 5'/>"
+        )
+        c.text(
+            52,
+            top + 20,
+            stage
+            + (
+                f"  (@option {stage_axis[stage]}: searched)"
+                if kind == "searched"
+                else ""
+            )
+            + f": mixture of {n} experts",
+            13,
+            700,
+            ORANGE_INK if kind == "searched" else BLUE,
+            "start",
+        )
+        c.y = bottom + 2
 
     def branched(top: int) -> int:
         """One repeat with a side branch: the main path in the left column, the side
@@ -865,7 +1000,11 @@ def draw(
             else:
                 c.arrow(40, shape(trace[last].shape) + f" after {times}×")
             continue
-        stage_box(i, w=400)
+        moe = moe_at(i)
+        if moe is not None:
+            moe_block(i, moe)
+        else:
+            stage_box(i, w=400)
         if i < len(names) - 1:
             c.arrow(34, shape(trace[i].shape))
         i += 1
