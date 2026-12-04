@@ -17,6 +17,8 @@ of `05_exercise.ipynb`). The study itself is
 it.
 """
 
+import itertools
+import random
 import sys
 from pathlib import Path
 
@@ -35,20 +37,20 @@ from hpo.search import Choice, Config, Space
 
 # What is your study called? Your first name, a dash, and what it studies, in lowercase
 # letters, digits and dashes: "sam-kernel-on-the-fold".
-STUDY = "paul-moe-shared-classifier"
+STUDY = "paul-moe-depth-x-width"
 
 # What does your study investigate, in a few words of your own? `builds_on` names the
 # idea yours starts from: the exercise as handed out (below), or an idea of the class by
 # its name as `make dashboard LESSON=3` shows it: builds_on="blissful-bee-18".
 IDEA = Idea.of(
-    "following the literature for less parameters in a moe might help with accuracy as "
-    "well",
-    builds_on="effulgent-kookabura-68",
+    "combining outcomes from 4 and 5 would hint at how to procceed with differing "
+    "widths",
+    builds_on=["effulgent-kookabura-68", "spotted-crab-81"],
 )
 
 # What do you expect to happen, and why? One line, written before you run. It is stored
 # with the study and never checked: it is there so the result can surprise you.
-EXPECTS = "lower parameters and more accuracy"
+EXPECTS = "im expecting higher accuracy because of the added depth"
 
 # Which metric does the search maximise? "accuracy", or "macro_recall" when every class
 # should count as much, however rare. Every run logs both, and every metric per class.
@@ -76,8 +78,8 @@ SPACE = Space(
         "drop_domain": "none",
         "form": "flat",
         "input": "both",
-        "width": Choice([8, 16, 32, 64]),
-        "depth": 1,
+        "expert": Choice(["own-8", "own-16", "shared-64"]),
+        "depth": Choice([1, 2, 3, 4, 5]),
         "norm": "none",
         "dropout": 0.0,
         "kernel": False,
@@ -86,7 +88,7 @@ SPACE = Space(
         "skip": False,
         "gate": False,
         "moe": True,
-        "shared_classifier": True,
+        "shared_classifier": False,  # set per trial by `expert`
         "n_experts": 10,
         "lr": 1e-3,
         "epochs": 8,
@@ -95,6 +97,36 @@ SPACE = Space(
 
 # How many minutes do you give this study, on this machine?
 MINUTES = 60
+
+
+class Grid(optuna.samplers.BaseSampler):
+    """Every combination of `grid` in turn, in a shuffled order, then all of them again,
+    so each gets as many trials as the minutes allow. Optuna's own GridSampler stops
+    the study after one round."""
+
+    def __init__(self, grid: dict[str, list]) -> None:
+        self.names = list(grid)
+        self.combos = list(itertools.product(*grid.values()))
+        random.Random(0).shuffle(self.combos)
+        self.other = optuna.samplers.RandomSampler()
+
+    def infer_relative_search_space(self, study, trial):
+        return {}
+
+    def sample_relative(self, study, trial, search_space):
+        return {}
+
+    def sample_independent(self, study, trial, param_name, param_distribution):
+        if param_name not in self.names:
+            return self.other.sample_independent(
+                study, trial, param_name, param_distribution
+            )
+        combo = self.combos[trial.number % len(self.combos)]
+        return combo[self.names.index(param_name)]
+
+
+# The grid of the search: every kind of expert at every depth.
+GRID = {"expert": ["own-8", "own-16", "shared-64"], "depth": [1, 2, 3, 4, 5]}
 
 logger.remove()
 logger.add(sys.stderr, level="WARNING")
@@ -121,7 +153,13 @@ def main() -> None:
     # heads the Pareto front asks about. Every run stops by itself once its validation
     # accuracy settles (harness.py).
     exercise = Exercise(
-        HARNESS, questions, SPACE, DESIGN, make_model, Path(designs.__file__).resolve()
+        HARNESS,
+        questions,
+        SPACE,
+        DESIGN,
+        make_model,
+        Path(designs.__file__).resolve(),
+        sampler=Grid(GRID),
     )
     exercise.run()
 

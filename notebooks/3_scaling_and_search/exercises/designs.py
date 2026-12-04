@@ -34,7 +34,9 @@ The choices of this design, each a bet about the data:
   the hidden numbers to zero at random while training;
 - `moe`: `n_experts` heads behind a router that runs one of them per image (3.2);
 - `shared_classifier`: with `moe`, each expert is only the hidden layers and one
-  classifier behind the router serves them all, as in Switch Transformer and Mixtral.
+  classifier behind the router serves them all, as in Switch Transformer and Mixtral;
+- `expert`: the kind of expert in one choice (`"own-8"`, `"shared-64"`), which sets
+  `width` and `shared_classifier` together, so a search can couple them.
 
 In a shape, `*form` stands for any number of axes: `"batch 2 *form"` is `(batch, 2, 384)`
 from the flat loader and `(batch, 2, 16, 24)` from the grid.
@@ -60,7 +62,7 @@ To design your own:
 3. Add the axis to `SPACE` in `study.py`: `"<axis>": Choice([False, True])`.
 """
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from itertools import pairwise
 from typing import Literal
 
@@ -106,6 +108,9 @@ class Config:
     gate: bool = False
     moe: bool = False
     shared_classifier: bool = False  # with moe: experts share one classifier
+    # with moe: the kind of expert in one choice, "own-8" or "shared-64": it sets
+    # width and shared_classifier together ("" leaves both as they are)
+    expert: str = ""
 
 
 class Head(nn.Module):
@@ -201,6 +206,18 @@ class Mix(nn.Module):
         super().__init__()
         if height * breadth != dim:
             raise ValueError(f"Mix: a grid of {height} x {breadth} does not hold {dim}")
+        if config.expert:
+            # "own-8": width 8, every expert its own classifier; "shared-64": width 64,
+            # one classifier shared by every expert
+            kind, _, width = config.expert.partition("-")
+            if kind not in ("own", "shared") or not width.isdigit():
+                raise ValueError(
+                    f"Mix: expert {config.expert!r} is not 'own-<width>' or "
+                    "'shared-<width>'"
+                )
+            config = replace(
+                config, width=int(width), shared_classifier=kind == "shared"
+            )
         self.config = config
         self.dim, self.height, self.breadth = dim, height, breadth
         self.n_classes = n_classes
