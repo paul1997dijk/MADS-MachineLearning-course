@@ -56,6 +56,18 @@ def trials_of(name: str) -> list[optuna.trial.FrozenTrial]:
     return study.get_trials(states=[optuna.trial.TrialState.COMPLETE])
 
 
+def config_of(t: optuna.trial.FrozenTrial) -> dict:
+    """Every setting a run ran with, as it logged them."""
+    config = t.user_attrs.get("config", {})
+    return ast.literal_eval(config) if isinstance(config, str) else dict(config)
+
+
+def curve(t: optuna.trial.FrozenTrial, key: str) -> list[float]:
+    """A loss per epoch, rounded so the page stays small."""
+    values = t.user_attrs.get(key)
+    return [round(float(v), 4) for v in values] if isinstance(values, list) else []
+
+
 def best_of(
     done: list[optuna.trial.FrozenTrial], runs_name: str, summaries: dict
 ) -> dict | None:
@@ -64,10 +76,8 @@ def best_of(
     if not done:
         return None
     t = max(done, key=lambda t: t.value if t.value is not None else -1.0)
-    config = t.user_attrs.get("config", {})
-    if isinstance(config, str):
-        config = ast.literal_eval(config)
-    curve = t.user_attrs.get("accuracy")
+    config = config_of(t)
+    accuracy = t.user_attrs.get("accuracy")
     rerun = None
     if runs_name in summaries:
         for r in trials_of(runs_name):
@@ -80,8 +90,10 @@ def best_of(
         "n": t.number,
         "acc": t.value,
         "config": config,
-        "epochs": len(curve) if isinstance(curve, list) else None,
-        "best_epoch": curve.index(max(curve)) + 1 if isinstance(curve, list) else None,
+        "epochs": len(accuracy) if isinstance(accuracy, list) else None,
+        "best_epoch": accuracy.index(max(accuracy)) + 1
+        if isinstance(accuracy, list)
+        else None,
         "seconds": t.user_attrs.get("train_seconds"),
         "rerun": rerun,
     }
@@ -112,6 +124,9 @@ def studies(lesson: int, folder: Path) -> list[dict]:
                     "flops": t.user_attrs.get("flops_per_image"),
                     "params": t.user_attrs.get("n_params"),
                     "set": {k: t.params[k] for k in searched if k in t.params},
+                    "cfg": config_of(t),
+                    "tl": curve(t, "train_loss"),
+                    "vl": curve(t, "test_loss"),
                 }
             )
         out.append(
@@ -194,6 +209,8 @@ PAGE = r"""<!doctype html>
   --muted-mark: #c4c4c0; --focus: #257de0; --ref: #191919;
   --seq-0: #eaf3fe; --seq-1: #cce3fd; --seq-2: #9dc8f7; --seq-3: #6aabf1;
   --seq-4: #338ced; --seq-5: #2370cd; --seq-6: #1757ac; --seq-7: #0e3d7e;
+  --series-1: #257de0; --series-2: #f47230; --series-3: #00b894; --series-4: #f2a600;
+  --series-5: #ee7fac; --series-6: #008a17; --series-7: #6a4ce2; --series-8: #ec4647;
 }
 @media (prefers-color-scheme: dark) {
   .viz-root {
@@ -201,6 +218,8 @@ PAGE = r"""<!doctype html>
     --surface-0: #111111; --surface-1: #191919; --line: #2e2e2e;
     --text-primary: #efefef; --text-secondary: #9c9c9c; --grid: #262626;
     --muted-mark: #4a4a4a; --focus: #338ced; --ref: #efefef;
+    --series-1: #338ced; --series-2: #e76624; --series-3: #00a888; --series-4: #d28e05;
+    --series-5: #e24d8b; --series-6: #0aac23; --series-7: #9887ef; --series-8: #eb6263;
   }
 }
 * { box-sizing: border-box; }
@@ -250,6 +269,8 @@ table { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nu
 th, td { text-align: left; padding: 6px 10px 6px 0; border-bottom: 1px solid var(--line); }
 th { color: var(--text-secondary); font-weight: 500; }
 td.num, th.num { text-align: right; }
+.controls { display: flex; gap: 14px; flex-wrap: wrap; align-items: center; margin-bottom: 12px; color: var(--text-secondary); font-size: 13px; }
+.controls select { font: inherit; color: var(--text-primary); background: var(--surface-1); border: 1px solid var(--line); border-radius: 6px; padding: 3px 6px; margin-left: 4px; }
 .empty-note { color: var(--text-secondary); font-style: italic; }
 .settings { max-width: 560px; }
 .settings tr.on td { background: color-mix(in srgb, var(--focus) 8%, transparent); }
@@ -294,13 +315,13 @@ function front(points) {
 }
 
 // ---------- tabs ----------
-const tabs = [{id: "front", title: "Front page"}, ...DATA.studies.map((s, i) => ({id: "s" + (i+1), title: s.label}))];
+const tabs = [{id: "front", title: "Front page"}, {id: "viz", title: "Visualisations"}, ...DATA.studies.map((s, i) => ({id: "s" + (i+1), title: s.label}))];
 function route() {
   const id = (location.hash || "#front").slice(1);
   const known = tabs.some(t => t.id === id) ? id : "front";
   for (const b of document.querySelectorAll("nav button")) b.setAttribute("aria-selected", b.dataset.id === known);
   hideTip();
-  if (known === "front") renderFront(); else renderStudy(+known.slice(1) - 1);
+  if (known === "front") renderFront(); else if (known === "viz") renderViz(); else renderStudy(+known.slice(1) - 1);
 }
 $("#tabs").innerHTML = tabs.map(t => `<button role="tab" data-id="${t.id}">${esc(t.title)}</button>`).join("");
 $("#tabs").addEventListener("click", e => { const b = e.target.closest("button"); if (b) location.hash = b.dataset.id; });
@@ -416,6 +437,196 @@ function drawHeat() {
   $("#heat").addEventListener("mouseleave", hideTip);
 }
 
+// ---------- the visualisations tab ----------
+let vizStudy = DATA.studies.findLastIndex(s => s.runs.length);
+let heatX = null, heatY = null, heatMetric = "mean";
+let colorKey = null, curveKind = "both";
+const hidden = new Set();
+const METRICS = {
+  mean: {name: "mean accuracy", get: rs => mean(rs.map(r => r.acc)), fmt: v => v.toFixed(3), high: "higher accuracy"},
+  best: {name: "best accuracy", get: rs => Math.max(...rs.map(r => r.acc)), fmt: v => v.toFixed(3), high: "higher accuracy"},
+  vmin: {name: "lowest validation loss", get: rs => mean(rs.filter(r => r.vl.length).map(r => Math.min(...r.vl))), fmt: v => v.toFixed(2), high: "higher loss"},
+  rise: {name: "validation loss rise after its lowest point", get: rs => mean(rs.filter(r => r.vl.length).map(r => r.vl[r.vl.length - 1] - Math.min(...r.vl))), fmt: v => "+" + v.toFixed(2), high: "more overfitting"},
+  tend: {name: "train loss at the last epoch", get: rs => mean(rs.filter(r => r.tl.length).map(r => r.tl[r.tl.length - 1])), fmt: v => v.toFixed(2), high: "fits its own images worse"},
+  n: {name: "number of runs", get: rs => rs.length, fmt: v => String(v), high: "more runs"},
+};
+function mean(xs) { return xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : NaN; }
+
+// the settings that differ between the runs of a study, each as labelled groups
+function axesOf(s) {
+  const out = {};
+  const keys = [...new Set(s.runs.flatMap(r => Object.keys(r.cfg || {})))];
+  for (const k of keys) {
+    const vals = s.runs.map(r => r.cfg[k]);
+    const uniq = [...new Set(vals.map(v => JSON.stringify(v)))].map(v => JSON.parse(v));
+    if (uniq.length < 2) continue;
+    const numeric = uniq.every(v => typeof v === "number");
+    if (numeric && uniq.length > 6) {
+      // a range, cut in four groups of about as many runs
+      const sorted = [...vals].sort((a, b) => a - b);
+      const cuts = [1, 2, 3].map(q => sorted[Math.floor(q * sorted.length / 4)]);
+      const edges = [sorted[0], ...cuts, sorted[sorted.length - 1]];
+      const f = v => String(+v.toPrecision(3));
+      const labels = [0, 1, 2, 3].map(i => `${f(edges[i])}–${f(edges[i + 1])}`);
+      const of = v => labels[Math.min(3, cuts.filter(c => v >= c).length)];
+      out[k] = {labels: [...new Set(labels)], of};
+    } else {
+      const sorted = numeric ? [...uniq].sort((a, b) => a - b) : uniq.map(String).sort((a, b) => a.localeCompare(b, undefined, {numeric: true}));
+      out[k] = {labels: sorted.map(String), of: v => String(v)};
+    }
+  }
+  return out;
+}
+
+function renderViz() {
+  const withRuns = DATA.studies.map((s, i) => ({s, i})).filter(({s}) => s.runs.length);
+  $("#main").innerHTML = `
+    <section class="card">
+      <h2>Study</h2>
+      <p class="hint">Both pictures below show the runs of one study. Pick it here.</p>
+      <div class="chips" id="vizchips">${withRuns.map(({s, i}) =>
+        `<button class="chip" data-i="${i}" aria-pressed="${i === vizStudy}" title="${esc(s.name)}">${esc(s.label)}</button>`).join("")}</div>
+      <p class="hint" id="vizname" style="margin:0"></p>
+    </section>
+    <section class="card">
+      <h2>Heatmap: two settings against each other</h2>
+      <p class="hint">Each cell is every run with that pair of settings. Darker is more of the chosen measure; hover a cell for its runs.</p>
+      <div class="controls" id="heatctl"></div>
+      <div id="vheat"></div>
+    </section>
+    <section class="card">
+      <h2>Learning curves: loss per epoch</h2>
+      <p class="hint">One line per run: validation loss solid, train loss dashed. Where the solid line turns up while the dashed one keeps falling, the run starts to overfit. Click a value in the legend to hide it; hover a line for its run.</p>
+      <div class="controls" id="curvectl"></div>
+      <div id="curves"></div>
+      <div class="legend" id="curvelegend"></div>
+    </section>`;
+  $("#vizchips").addEventListener("click", e => { const b = e.target.closest(".chip"); if (!b) return;
+    vizStudy = +b.dataset.i; heatX = heatY = colorKey = null; hidden.clear();
+    for (const c of document.querySelectorAll("#vizchips .chip")) c.setAttribute("aria-pressed", c === b); drawViz(); });
+  drawViz();
+}
+
+function select(id, label, options, value) {
+  return `<label>${label} <select id="${id}">${options.map(([v, t]) =>
+    `<option value="${esc(v)}"${v === value ? " selected" : ""}>${esc(t)}</option>`).join("")}</select></label>`;
+}
+
+function drawViz() {
+  const s = DATA.studies[vizStudy];
+  const axes = axesOf(s), keys = Object.keys(axes);
+  const prefer = keys.filter(k => s.searched.includes(k)).concat(keys.filter(k => !s.searched.includes(k)));
+  if (!keys.includes(heatX)) heatX = prefer[0] ?? null;
+  if (heatY !== "" && (!keys.includes(heatY) || heatY === heatX)) heatY = prefer.find(k => k !== heatX) ?? "";
+  if (!keys.includes(colorKey)) colorKey = prefer[0] ?? null;
+  $("#vizname").innerHTML = `<b>${esc(s.label)}</b> · ${esc(s.name)} · ${s.runs.length} runs · settings that differ between its runs: ${esc(keys.join(", ")) || "none"}`;
+  $("#heatctl").innerHTML = keys.length
+    ? select("hx", "columns", keys.map(k => [k, k]), heatX) +
+      select("hy", "rows", [["", "(none)"], ...keys.filter(k => k !== heatX).map(k => [k, k])], heatY) +
+      select("hm", "measure", Object.entries(METRICS).map(([k, m]) => [k, m.name]), heatMetric)
+    : "";
+  $("#curvectl").innerHTML = (keys.length ? select("ck", "colour by", keys.map(k => [k, k]), colorKey) : "") +
+    `<span class="seg" style="margin:0 0 0 8px">${[["both", "both"], ["val", "validation"], ["train", "train"]].map(([v, t]) =>
+      `<button data-v="${v}" aria-pressed="${curveKind === v}">${t}</button>`).join("")}</span>`;
+  const on = (id, f) => { const el = $("#" + id); if (el) el.addEventListener("change", f); };
+  on("hx", e => { heatX = e.target.value; if (heatY === heatX) heatY = null; drawViz(); });
+  on("hy", e => { heatY = e.target.value; drawHeatViz(); });
+  on("hm", e => { heatMetric = e.target.value; drawHeatViz(); });
+  on("ck", e => { colorKey = e.target.value; hidden.clear(); drawCurves(); });
+  $("#curvectl .seg").addEventListener("click", e => { const b = e.target.closest("button"); if (!b) return;
+    curveKind = b.dataset.v; for (const x of document.querySelectorAll("#curvectl .seg button")) x.setAttribute("aria-pressed", x === b); drawCurves(); });
+  drawHeatViz(); drawCurves();
+}
+
+function drawHeatViz() {
+  const s = DATA.studies[vizStudy], axes = axesOf(s), el = $("#vheat");
+  if (!heatX) { el.innerHTML = `<p class="empty-note">Every run of this study had the same settings, so there is nothing to set against each other.</p>`; return; }
+  const ax = axes[heatX], ay = heatY ? axes[heatY] : {labels: [""], of: () => ""};
+  const M = METRICS[heatMetric];
+  const cell = (xl, yl) => s.runs.filter(r => ax.of(r.cfg[heatX]) === xl && (!heatY || ay.of(r.cfg[heatY]) === yl));
+  const vals = ay.labels.flatMap(yl => ax.labels.map(xl => cell(xl, yl))).filter(rs => rs.length).map(rs => M.get(rs)).filter(v => !isNaN(v));
+  const lo = Math.min(...vals), hi = Math.max(...vals);
+  const shade = v => 1 + Math.min(6, Math.floor((v - lo) / (hi - lo + 1e-12) * 7));
+  let h = `<div class="heat" style="grid-template-columns: max-content repeat(${ax.labels.length}, minmax(72px, 1fr))">
+    <div class="h" style="text-align:left">${heatY ? `${esc(heatY)} ↓ · ${esc(heatX)} →` : `${esc(heatX)} →`}</div>`;
+  h += ax.labels.map(l => `<div class="h">${esc(l)}</div>`).join("");
+  for (const yl of ay.labels) {
+    h += `<div class="r" style="cursor:default">${heatY ? esc(yl) : esc(M.name)}</div>`;
+    for (const xl of ax.labels) {
+      const rs = cell(xl, yl);
+      if (!rs.length) { h += `<div class="c empty"></div>`; continue; }
+      const v = M.get(rs), k = shade(v);
+      h += `<div class="c" data-x="${esc(xl)}" data-y="${esc(yl)}" style="background:var(--seq-${k});color:${k >= 4 ? "#fff" : "var(--text-primary)"}">${M.fmt(v)}<br><span style="font-size:10px;opacity:.75">${rs.length} run${rs.length === 1 ? "" : "s"}</span></div>`;
+    }
+  }
+  h += `</div><div class="legend">${esc(M.name)} ${M.fmt(lo)} <span class="ramp">${[1,2,3,4,5,6,7].map(k => `<span style="background:var(--seq-${k})"></span>`).join("")}</span> ${M.fmt(hi)} · darker is ${esc(M.high)}</div>`;
+  el.innerHTML = h;
+  el.onmousemove = e => {
+    const c = e.target.closest(".c[data-x]"); if (!c) return hideTip();
+    const rs = cell(c.dataset.x, c.dataset.y).sort((a, b) => b.acc - a.acc);
+    showTip(e, `<b>${esc(heatX)} ${esc(c.dataset.x)}</b>${heatY ? ` · <b>${esc(heatY)} ${esc(c.dataset.y)}</b>` : ""}<br>${esc(M.name)}: <b>${M.fmt(M.get(rs))}</b><br><span class="k">${rs.length} runs, accuracy ${rs.map(r => r.acc.toFixed(3)).join(", ")}</span>`);
+  };
+  el.onmouseleave = hideTip;
+}
+
+function drawCurves() {
+  const el = $("#curves"); if (!el) return;
+  const s = DATA.studies[vizStudy], axes = axesOf(s);
+  const runs = s.runs.filter(r => r.vl.length || r.tl.length);
+  if (!runs.length) { el.innerHTML = `<p class="empty-note">This study logged no losses per epoch.</p>`; $("#curvelegend").innerHTML = ""; return; }
+  const ax = colorKey ? axes[colorKey] : {labels: ["all runs"], of: () => "all runs"};
+  const labels = ax.labels.slice(0, 8);
+  const slot = l => labels.indexOf(l);
+  const W = Math.max(640, el.clientWidth), H = 400, m = {l: 52, r: 20, t: 12, b: 40};
+  const shown = runs.filter(r => slot(ax.of(colorKey ? r.cfg[colorKey] : "")) >= 0 && !hidden.has(ax.of(colorKey ? r.cfg[colorKey] : "")));
+  const series = r => [...(curveKind !== "train" ? [["val", r.vl]] : []), ...(curveKind !== "val" ? [["train", r.tl]] : [])];
+  const ys = shown.flatMap(r => series(r).flatMap(([, c]) => c));
+  const ep = Math.max(...runs.map(r => Math.max(r.vl.length, r.tl.length)));
+  const y0 = 0, y1 = ys.length ? Math.max(...ys) * 1.05 : 1;
+  const X = e => m.l + (e - 1) / Math.max(1, ep - 1) * (W - m.l - m.r);
+  const Y = v => m.t + (1 - (v - y0) / (y1 - y0)) * (H - m.t - m.b);
+  let g = "";
+  const step = y1 > 2 ? 0.5 : y1 > 1 ? 0.25 : 0.1;
+  for (let v = 0; v <= y1 + 1e-9; v += step)
+    g += `<line class="gridline" x1="${m.l}" x2="${W - m.r}" y1="${Y(v)}" y2="${Y(v)}"/><text x="${m.l - 8}" y="${Y(v) + 4}" text-anchor="end">${+v.toFixed(2)}</text>`;
+  const every = ep > 40 ? 10 : ep > 15 ? 5 : 1;
+  for (let e = 1; e <= ep; e++) if (e === 1 || e % every === 0)
+    g += `<text x="${X(e)}" y="${H - m.b + 16}" text-anchor="middle">${e}</text>`;
+  g += `<text x="${(W + m.l) / 2}" y="${H - 6}" text-anchor="middle">epoch</text>
+        <text transform="translate(14 ${(H - m.b) / 2}) rotate(-90)" text-anchor="middle">loss</text>`;
+  let lines = "", hits = "";
+  shown.forEach(r => {
+    const k = slot(ax.of(colorKey ? r.cfg[colorKey] : "")) + 1;
+    for (const [kind, c] of series(r)) {
+      if (!c.length) continue;
+      const d = c.map((v, i) => `${i ? "L" : "M"}${X(i + 1).toFixed(1)},${Y(v).toFixed(1)}`).join("");
+      lines += `<path d="${d}" fill="none" stroke="var(--series-${k})" stroke-width="${kind === "val" ? 2 : 1.5}" ${kind === "train" ? 'stroke-dasharray="5 4" stroke-opacity=".6"' : 'stroke-opacity=".85"'} stroke-linejoin="round"/>`;
+      hits += `<path d="${d}" fill="none" stroke="transparent" stroke-width="10" data-r="${s.runs.indexOf(r)}" data-k="${kind}"/>`;
+    }
+  });
+  el.innerHTML = `<svg width="100%" viewBox="0 0 ${W} ${H}" role="img" aria-label="learning curves">${g}${lines}${hits}</svg>`;
+  const svg = el.querySelector("svg");
+  svg.addEventListener("mousemove", ev => {
+    const p = ev.target.closest("path[data-r]"); if (!p) return hideTip();
+    const r = s.runs[+p.dataset.r];
+    const box = svg.getBoundingClientRect();
+    const x = (ev.clientX - box.left) * W / box.width;
+    const e = Math.max(1, Math.min(ep, Math.round((x - m.l) / (W - m.l - m.r) * (ep - 1) + 1)));
+    const tv = r.tl[e - 1], vv = r.vl[e - 1];
+    const minV = Math.min(...r.vl), at = r.vl.indexOf(minV) + 1;
+    showTip(ev, `<b>trial ${r.n}</b> · accuracy ${r.acc.toFixed(3)}${colorKey ? `<br><span class="k">${esc(colorKey)}</span> ${esc(ax.of(r.cfg[colorKey]))}` : ""}<br>epoch ${e}: validation <b>${vv != null ? vv.toFixed(3) : "–"}</b> · train <b>${tv != null ? tv.toFixed(3) : "–"}</b><br><span class="k">lowest validation loss ${minV.toFixed(3)} at epoch ${at} of ${r.vl.length}</span>`);
+  });
+  svg.addEventListener("mouseleave", hideTip);
+  const more = ax.labels.length > 8 ? ` · ${ax.labels.length - 8} more values not shown` : "";
+  $("#curvelegend").innerHTML = (colorKey ? `<span>${esc(colorKey)}:</span>` : "") + labels.map((l, i) =>
+    `<button class="chip" data-l="${esc(l)}" aria-pressed="${!hidden.has(l)}" style="display:inline-flex;align-items:center;gap:6px">
+      <svg width="18" height="8"><line x1="0" y1="4" x2="18" y2="4" stroke="var(--series-${i + 1})" stroke-width="2.5"/></svg>${esc(l)}</button>`).join("") +
+    `<span style="margin-left:8px"><svg width="22" height="8"><line x1="0" y1="4" x2="22" y2="4" stroke="var(--text-secondary)" stroke-width="2"/></svg> validation
+     <svg width="22" height="8"><line x1="0" y1="4" x2="22" y2="4" stroke="var(--text-secondary)" stroke-width="1.5" stroke-dasharray="5 4"/></svg> train</span>${more}`;
+  $("#curvelegend").onclick = e => { const b = e.target.closest(".chip"); if (!b) return;
+    const l = b.dataset.l; hidden.has(l) ? hidden.delete(l) : hidden.add(l); drawCurves(); };
+}
+
 // ---------- a study's tab ----------
 let view = "words";
 const fmtVal = v => typeof v === "number" && !Number.isInteger(v)
@@ -483,7 +694,8 @@ function renderStudy(i) {
     view = b.dataset.v; for (const x of document.querySelectorAll(".seg button")) x.setAttribute("aria-pressed", x === b); show(); });
 }
 
-addEventListener("resize", () => { if ((location.hash || "#front") === "#front") drawPareto(); });
+addEventListener("resize", () => { const h = location.hash || "#front";
+  if (h === "#front") drawPareto(); else if (h === "#viz") drawCurves(); });
 route();
 </script>
 </body>
