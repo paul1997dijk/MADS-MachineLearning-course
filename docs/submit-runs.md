@@ -160,7 +160,8 @@ make dashboard LESSON=<N>
 ```
 
 That writes the class page, `artefacts/class-analysis/lesson<N>/index.html` (the class's
-runs in pictures), opens it in the browser, and then runs
+runs in pictures) and, beside it, the page over the lessons
+`artefacts/class-analysis/course/index.html`, opens the class page in the browser, and then runs
 `uv run scripts/collect_runs.py --lesson <N> --no-pull --ui`, which rebuilds `class.db`
 and opens optuna-dashboard on it (`http://127.0.0.1:8089`). The page fetches `main` from
 the clone's `upstream`, and the import reads the files from there, so it works on any
@@ -270,7 +271,7 @@ The check's comment on the pull request names each file with one of these proble
 | `the value ... is not the objective ... the attr 'metrics' logs` | The trial's value and its metrics disagree. Run it again; do not edit by hand. |
 | `study attr 'idea_id' is not the id ...`, `'idea_name' is not the name ...` | The idea's attrs were changed after the study was made. Run the study again; do not edit by hand. |
 | `param '<x>' is not a value of the distribution it names`, `... is a finite number`, `nested too deep`, `a key is there twice` | A run Optuna could not have written. Run it again from the notebook; do not edit by hand. |
-| `the change touches N files, more than 200` | Too much in one pull request. Submit per study (`--experiment`), one pull request at a time. |
+| `the change touches N files, more than 1000` | Too much in one pull request. Submit per study (`--experiment`), one pull request at a time. |
 | `param key ...`, `attr key ...`, `study attr key ...`, `distribution key ...` | A name with characters the format does not accept (letters, digits, `_ - . /` and spaces only), or longer than 250. Rename it in the notebook and log the run again. |
 | `... is N bytes, limit 1000000` (a param, attr or study attr) / `limit 256000` (an artifact) | A value larger than a submission carries. Log a smaller one; for a design script, keep only the architectures in it. |
 | `only ('.json', '.txt', ...) files are submitted` | An artifact of another kind. Weights and data are never submitted; log only text artifacts. |

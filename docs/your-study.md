@@ -316,9 +316,16 @@ add?
 make dashboard LESSON=<N>
 ```
 
-The class page shows the class's ideas with their names (`blissful-bee-18`). The name the
-student picks goes in `builds_on`, and a new idea is a new `STUDY`: back to step 1. Look
+The class page has five views, in the same order every lesson: **Pareto curve**
+(every finished trial, its score against its cost, the cheapest way to each
+score as a black line; click a student to light their runs), **Learning curves**
+(the train and test loss of every trial per epoch, per model size), **Heatmaps**
+(grids of two axes over every search that tried both), **What a choice moved** (a dot per
+search that tried a choice both ways) and **Ideas to build on** (a card per idea: its
+tags and student, what it builds on, its question, what its final changed, its score and
+cost, and the line to copy, `builds_on = "blissful-bee-18"`). Beside the lessons, the chip
+**over the lessons** opens a page of its own: per student the ideas, trials and minutes of
+training of their own studies, a bar per lesson, the most at the top, with the handed-out search left out. The line the student copies
+goes in `study.py`, and a new idea is a new `STUDY`: back to step 1. Look
 in `ToM.md` at what the student now does without help, and leave that to them in the
-next round. The page of a class rehearsal,
-`pages/huiswerk/lesson1-class-rehearsal.html`, shows what a class page looks like after
-three rounds.
+next round.

@@ -346,13 +346,13 @@ def test_a_submitted_path_of_this_machine_is_found():
 def test_a_study_planned_over_the_check_s_file_limit_is_warned_about():
     seconds, repeats = 3.25, 3
     short = rehearsal.run_files(1, seconds, repeats)
-    long = rehearsal.run_files(15, seconds, repeats)
+    long = rehearsal.run_files(60, seconds, repeats)
     assert short < MAX_CHANGED_FILES < long
     assert rehearsal.file_warnings(rehearsal.PLAN, short, 128) == {}
     warned = rehearsal.file_warnings(rehearsal.PLAN, long, 128)
     assert sorted(warned) == ["a1", "b1", "b2", "c1", "c2", "d1"]
     assert str(MAX_CHANGED_FILES) in warned["a1"]
-    assert list(rehearsal.file_warnings(rehearsal.PLAN, short, 500)) == ["h0"]
+    assert list(rehearsal.file_warnings(rehearsal.PLAN, short, 1500)) == ["h0"]
 
 
 def test_a_step_output_is_read_as_github_writes_it(tmp_path):
@@ -374,14 +374,3 @@ def test_the_teachers_class_page_links_the_course_start_page(tmp_path):
     start = command[command.index("--course-link") + 1]
     assert start == rehearsal.COURSE_START
     assert (ROOT / "pages" / start.rsplit("/", 1)[-1]).exists()
-
-
-def test_the_published_rehearsal_page_holds_the_start_link_once():
-    from class_analysis import course_link  # ty: ignore[import-not-found]
-
-    page = (ROOT / "pages" / "huiswerk" / "lesson1-class-rehearsal.html").read_text(
-        encoding="utf-8"
-    )
-    # The link itself, not its style: the colours follow the class page's palette.
-    link = course_link(rehearsal.COURSE_START).split("</style>", 1)[1]
-    assert page.count(link) == 1

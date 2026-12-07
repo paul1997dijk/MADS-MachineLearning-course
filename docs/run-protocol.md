@@ -96,7 +96,8 @@ prints the JSON schema):
   - `attrs`: the trial's user attrs (below);
   - `study`: the study's direction and its own attrs, among them the search space;
   - `artifacts`: the small text artifacts, in practice `architecture.json` (the layer
-    table with input and output shapes) and `design.py` (the student's design script).
+    table with input and output shapes, and the graph of the model's blocks) and
+    `design.py` (the student's design script).
 
 Artifacts other than `.json`/`.txt`/`.md`/`.yaml`/`.py` files under 256 KB are never
 submitted, so weights cannot end up in git. A `.py` artifact is read, never run: CI only
@@ -224,8 +225,11 @@ def objective(trial):
   are the attrs `train_loss` and `test_loss`, one list per epoch.
 - **model** + **example**: the attrs `n_params` and the one-line `architecture`
   (`GaussianNoise > Linear(384->128) > GELU > Linear(128->47)`), and the artifact
-  `architecture.json`, traced by torchinfo through one example batch. The layer table is
-  also the trial's note, which optuna-dashboard renders.
+  `architecture.json`, traced through one example batch: the layer table, by torchinfo,
+  and the graph of the model's blocks, with the joins (a skip's `add`, a `cat`) and the
+  edges along which the tensors flow. A graph of more than 500 nodes is left out, so the
+  artifact stays small enough to submit. The layer table is also the trial's note, which
+  optuna-dashboard renders.
 - **cost**: the attrs `train_seconds` (training only, the mean over repeats) and `n_params`.
 - **session** attr: one value per execution of a notebook, so a rerun can be told apart
   from the first run. The class page keeps only a student's latest session of the
@@ -354,7 +358,7 @@ to `main`:
   them with `--actor <author of the pull request>`. Every changed path must be a valid
   `lesson<N>/<author>/<run_id>.json`, a regular file, with the author spelled exactly as
   their login; no run, by id or by content, may sit in another student's directory; and
-  a pull request changes at most 200 files. A failure is posted as one comment on the
+  a pull request changes at most 1000 files. A failure is posted as one comment on the
   pull request and fails the check; a pass is squash-merged, unless `AUTO_MERGE` is
   `false`.
 - **A push to `main`** (your own) is validated as a set of changed files under
@@ -375,57 +379,51 @@ make dashboard LESSON=1                            # the class page and optuna-d
 make dashboard LESSON=1 PULL=1                     # the same, after fetching main
 ```
 
-The class page is one self-contained HTML file that fills one screen, for the teacher after
-the hand-in and on the projector in the lesson. Its header holds one sentence (students,
-ideas, the days they ran, how many ideas build on a classmate's, the trials) and the
-yardstick every comparison is read against: how far two scores must lie apart before they
-differ. Every picture reads one metric; scores of different datasets are never compared.
-One view at a time, each behind a tab that names the learning goal it shows:
+The class page is one self-contained HTML file, for the teacher after the hand-in and on
+the projector in the lesson. Its header gives the handed-out baseline's score and how far
+it moves when run again, one sentence on students, ideas and trials, and what the lesson
+sets: a lesson card (`CARDS` in the script) names the metric, the cost, the axes to colour
+by, the axis never pooled over (the encoder in lesson 1), the size groups, the grids and
+the choices. The five views are the same every lesson and stand in this order:
 
-- **What they investigated**: a rail of the lesson's learning goals (`THEMES` in the
-  script; for lesson 1 the encoder 1.5, the capacity of the head 1.6, overfitting 1.9 and
-  a more complex head against a simpler one 1.10). Per goal one picture of the class's
-  evidence beside the students whose ideas investigated it, each idea named with its
-  tags and its final; the question and the expectation are in the drawer. A click on a
-  student's name lights up that student's trials and finals (a star) in the picture and
-  greys out the rest; a student with no run the picture can hold is left off its list,
-  and a final on two encoders fused stands in 1.5 as an encoder of its own.
-  The pictures: accuracy per encoder (1.5); per encoder, accuracy against depth, width
-  or FLOPs, coloured by what is not on the x axis (1.6); the median train and test loss
-  after every epoch, per encoder, head size and dropout group (1.9); accuracy against
-  the FLOPs of training the head, coloured by the form of the head (1.10).
-- **Tags**: what an idea is about (encoder, depth, width, dropout, skip, gate, ...),
-  from the words of its question (Dutch or English), kept only where its study searched
-  that axis (`TAGS`, `idea_tags`). An idea that names none is tagged by its axes, or as
-  *whole head* when it searched five or more.
-- **Built on** (1.15): one row per student, their ideas in the order they ran, each
-  card with its day, tags and final against its parent or the baseline; a grey link
-  builds on the student's own idea, an orange one on a classmate's. A parent that is not
-  submitted, or of another lesson, is named on the card.
-- **Run again** (1.10): every run of the handed-out baseline's config. Their spread is
-  the noise every comparison on the page is read against.
-- **Search space** (1.14): every finished trial above the handed-out baseline in parallel
-  coordinates. The trials within the noise of the best are kept at first and the rest
-  fade; teal lines are within the noise of the best trial, brown ones further down. A
-  switch colours them by encoder, and a click on an encoder draws only its trials, those
-  within the noise of its own best kept.
-- **Two choices**: per encoder, grids of hidden layers × width, width × dropout, layers
-  × dropout, the form of the head × FLOPs and dropout × FLOPs; a cell is the median of
-  its trials in points above the baseline.
-- **Cost** (1.4): every finished trial above the baseline, its accuracy against the
-  compute of training its head (about 6 × parameters × train rows × epochs), and the
-  cheapest way the class found to each score. A click on a point sets it beside the
-  trials of about the same compute (within a factor 1.6), grouped by encoder and by the
-  tags of their ideas: what sets the best of them apart.
-- **Effort**: ideas, finished trials, trials the pruner stopped, runs of the handed-out
-  notebook and minutes of training, per student; the teacher's row last, for reference.
+1. **Pareto curve**: every finished trial, its score against its cost, with
+   the front of the best trials. Chips colour it by student or by a design axis of the
+   card, and split it by the axis never pooled over. Coloured by a design axis, a chip per
+   value shows one value at a time: its trials in its colour with their own front, the
+   rest grey. That front rises from the foot of the axis and runs on to its right edge,
+   so the front of a single trial is a corner. A strip under the picture shows, per person, the cost of every trial
+   they ran. Every drawing keeps the same axes, legend frame and strip rows, so a chip
+   changes what is drawn and not where. Pointing at a trial shows a card: who ran it,
+   their idea, its choices, its score and its cost. A click on it opens the whole run
+   under the picture: its idea's question and expectation, its costs, its model drawn
+   block by block from the graph in its `architecture.json` (a box per block of the
+   components, a circle where two paths join; a run without a graph lists the layers its
+   forward pass ran), every param, and its loss and score epoch by epoch.
+2. **Learning curves**: the train and test loss of every trial per epoch, per size group.
+3. **Heatmaps**: one grid at a time. A chip per pair of axes on the card shows its grid
+   over every search that tried both, every data share together; a chip per data share
+   narrows it to that share, on the rows, columns and size of the whole grid, so what the
+   share did not try shows as hatched cells. A cell is the median of its trials above the baseline, with its count and
+   its students. One of the two axes may be a cost (parameters, FLOPs), read per half a
+   power of ten (10ⁿ, 3·10ⁿ); a width at its nearest power of two, dropout in steps of 0.05.
+4. **What a choice moved**: per search, how far switching one choice moved the median,
+   a dot per search and per value of the axis never pooled over.
+5. **Ideas to build on**: a card per idea of a student: what it builds on, its question,
+   what its final changed against its parent or the handed-out design, its score, cost
+   and parameters, and the `builds_on` line to copy into `study.py`.
 
-A click on an idea, anywhere, opens it in a drawer: its words, its trials in the order
-they ran, its trials above the baseline in parallel coordinates, the learning curves of
-its five best trials, its search space, winner's config, budget and design script.
+Beside the pages of the lessons stands one over the lessons,
+`artefacts/class-analysis/course/index.html`, behind the chip "over the lessons" in the row
+of chips of every page: per student the ideas of
+their own, the trials of their own studies (the ones the pruner stopped as a lighter part)
+and the minutes of training (every run of their own studies, the baseline and the final
+model included), a bar per lesson in that lesson's colour, each picture from the most
+down; chips read every lesson or one. The handed-out search is left out of every number. The script writes it with every class page, except a page written
+at `--out`, which stands alone and has no chip to it.
 
 `class_analysis.py` reads the files from `main` exactly as `collect_runs.py` does, and
-`--demo` writes the page on made-up data of eight invented students. It shows what
+`--demo` writes the page on made-up data of eight invented students (and the page over the
+lessons beside it, unless `--out` is given). It shows what
 optuna-dashboard cannot: the class pooled, and a student, a role or a dataset as the thing
 to filter on. optuna-dashboard on the class store shows the single study: open
 `lesson1-notebook` for the pooled handed-out search, and read it as above. In the class
@@ -452,7 +450,7 @@ this, what was the idea, what did you learn when it disappointed.
   `collect_runs.py` imports both; nothing else breaks.
 - **A file the check accepts can still be one Optuna refuses.** `collect_runs.py` skips
   such a run with one line and imports the rest.
-- **There is no cap on what one student submits over time**, beyond 200 files and 2 MB
+- **There is no cap on what one student submits over time**, beyond 1000 files and 2 MB
   per file in one pull request.
 
 ## Why not a tracking server

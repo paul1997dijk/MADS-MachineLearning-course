@@ -1,5 +1,5 @@
 """The loop figure of the page students read draws the nine steps in both layouts, and a
-notebook draws it from that page, whichever of its addresses the notebook names. Each
+notebook draws it from that page. Each
 lesson's block on that page opens with "Your research" and three prompts of its own lesson."""
 
 import importlib.util
@@ -20,17 +20,8 @@ def plotting():
     return module
 
 
-@pytest.mark.parametrize(
-    "page",
-    [
-        "huiswerk/your-study.html",
-        "your-study.html",
-        "lesson1-your-study.html",
-        "lesson2-your-study.html",
-    ],
-)
-def test_every_address_of_the_page_draws_the_nine_steps(plotting, page: str) -> None:
-    figure = plotting.study_loop(page).data
+def test_the_page_draws_the_nine_steps(plotting) -> None:
+    figure = plotting.study_loop().data
     for step in range(1, 10):
         assert (
             f'href="{plotting.PAGES_URL}huiswerk/your-study.html#step-{step}"' in figure
@@ -123,7 +114,8 @@ def test_each_lesson_block_opens_with_your_research_and_its_three_prompts(
         assert f"lesson {lesson}" in prompt and f"lesson {3 - lesson}" not in prompt
     start, explain, submit = prompts
     assert "docs/your-study.md" in start and f"{RAW}your-study.md" in start
-    assert "ask me first" in start and "in my own words" in start
+    assert "Help me get to running experiments" in start
+    assert "read the results with me after every run" in start
     assert f"make page LESSON={lesson}" in explain and f"{RAW}your-study.md" in explain
     assert "one question at a time" in explain and "in my own words" in explain
     assert "docs/submit-runs.md" in submit and f"{RAW}submit-runs.md" in submit

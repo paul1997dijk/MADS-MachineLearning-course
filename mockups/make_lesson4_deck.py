@@ -137,7 +137,8 @@ PART = {
     3: ("03 — attention", "notebook 4.2"),
     4: ("04 — long documents", "notebook 4.3"),
     5: ("05 — retrieve and rerank", "notebook 4.4"),
-    6: ("06 — next", "notebook 4.5 and exercises"),
+    6: ("06 — two streams", "notebook 4.5"),
+    7: ("06 — your design", "exercise 4.6"),
 }
 DATA = json.loads((HERE / "lesson4_data.json").read_text(encoding="utf-8"))
 
@@ -331,8 +332,8 @@ def chain():
     return slide(
         "chain",
         2,
-        ["4.1"],
-        'From a text to its next token, as a chain of <span class="v">functions</span>',
+        [],
+        'Predicting tokens: <span class="v">a diagram</span>',
         pic,
         "The data are pairs (X, y): the start of a text, and the token that follows it.",
         h=700,
@@ -406,13 +407,20 @@ def glyph(kind):
         g = rect(0, 20, 70, 36, cell) + rect(0, 74, 70, 36, cell)
         g += rect(110, 46, 50, 40, dark, red, 2) + line(72, 38, 108, 60, grey, 2)
         g += line(72, 92, 108, 72, grey, 2) + circ(214, 66, 18, red)
+    elif kind == 6:
+        g = ""
+        for i in range(6):
+            g += rect(i * 30, 20, 26, 30, cell, op=0.4 + 0.1 * i)
+            g += rect(i * 30, 80, 26, 30, red if i in (0, 2, 3) else grey)
+        g += line(186, 35, 214, 60, grey, 2) + line(186, 95, 214, 70, grey, 2)
+        g += circ(234, 65, 18, red)
     else:
         g = ""
         for i in range(6):
             g += rect(i * 40, 20 + (i % 2) * 6, 52, 30, cell, op=0.85)
         for i in range(6):
             g += rect(14 + i * 40, 82, 26, 26, red if i < 4 else grey)
-    return f'<svg viewBox="-5 -5 270 140" style="width:270px; height:140px" aria-hidden="true">{g}</svg>'
+    return f'<svg viewBox="-5 -5 270 140" style="width:100%; max-width:270px; height:auto" aria-hidden="true">{g}</svg>'
 
 
 def agenda():
@@ -422,6 +430,7 @@ def agenda():
         (3, "Attention", "the formula, masks, heads, cost"),
         (4, "Long documents", "chunks, padding, one vector"),
         (5, "Retrieve and rerank", "search with vectors, then order the top"),
+        (6, "Two streams", "a designed feature, and your design"),
     ]
     cells = "".join(
         f'<div class="top{" first" if n == 1 else ""}" style="gap:18px"><p class="ck2">0{n}</p>'
@@ -431,10 +440,10 @@ def agenda():
     )
     return f"""<section id="map" class="paper std" data-crumb="agenda">
   <img class="strip" src="../img/lesson1/band_strip_paper.png" alt="pttrn logo in a Rule 30 strip">
-  <div class="kick"><p>Agenda</p><p>five parts</p><p><a href="../leerdoelen/les4.html">all goals</a></p></div>
+  <div class="kick"><p>Agenda</p><p>six parts</p><p><a href="../leerdoelen/les4.html">all goals</a></p></div>
   <div class="body" style="gap:60px">
-    <h2 class="t">The five parts of <span class="v">lesson 4</span></h2>
-    <div style="display:grid; grid-template-columns:repeat(5,1fr); gap:36px">{cells}</div>
+    <h2 class="t">The six parts of <span class="v">lesson 4</span></h2>
+    <div style="display:grid; grid-template-columns:repeat(6,1fr); gap:24px">{cells}</div>
   </div>
   <p class="pn n"></p>
 </section>
@@ -508,33 +517,52 @@ def text_to_vectors():
 
 def subword():
     rows = [
-        ("letters", 72, "letters, digits, punctuation", "fixed"),
-        ("subword", 15, "30,522 tokens", "fixed"),
-        ("words", 11, "5,034 → 15,101 → 40,355 …", "never complete"),
+        (
+            "letters",
+            72,
+            "only the alphabet:",
+            "a, b, c, …, 1, 2, 3, …, !, @, $, …",
+            "a fixed vocabulary",
+        ),
+        (
+            "subwords",
+            15,
+            "the alphabet, subwords and full words:",
+            "a, b, …, 1, 2, …, !, @, …, ##ing, ##ism, court, guitar",
+            "a fixed vocabulary: bge has 30,522 tokens",
+        ),
+        (
+            "words",
+            11,
+            "only full words:",
+            "court, guitar, …",
+            "never complete: 5,034 → 15,101 → 40,355 words in 10, 100, 1,000 opinions",
+        ),
     ]
-    g = txt(260, 36, "tokens in one sentence", 26, INK, weight=600)
-    g += txt(1210, 36, "vocabulary", 26, INK, weight=600)
-    unit = 12
-    for k, (name, n, voc, note) in enumerate(rows):
-        y = 80 + k * 140
-        r = txt(0, y + 42, name, 32, V if name == "subword" else INK, weight=600)
+    g = txt(200, 36, "tokens in one sentence", 26, INK, weight=600)
+    g += txt(860, 36, "vocabulary", 26, INK, weight=600)
+    unit = 7
+    for k, (name, n, voc, ex, note) in enumerate(rows):
+        y = 80 + k * 150
+        hot = name == "subwords"
+        r = txt(0, y + 42, name, 32, V if hot else INK, weight=600)
         for i in range(n):
-            r += rect(
-                260 + i * unit, y, unit - 2, 60, V if name == "subword" else P, op=0.9
-            )
-        r += txt(260 + n * unit + 20, y + 42, str(n), 30, INK, weight=600, mono=True)
-        r += txt(1210, y + 30, voc, 26, INK, mono=True)
-        r += txt(1210, y + 66, note, 24, MUT)
+            r += rect(200 + i * unit, y, unit - 2, 60, V if hot else P, op=0.9)
+        r += txt(200 + n * unit + 16, y + 42, str(n), 30, INK, weight=600, mono=True)
+        r += txt(860, y + 14, voc, 24, INK)
+        r += txt(860, y + 50, ex, 24, V if hot else P, mono=True)
+        r += txt(860, y + 84, note, 21, MUT)
         g += r
-    g += txt(1210, 520, "words in 10, 100, 1,000 opinions", 20, MUT)
     return slide(
         "subword",
         2,
         ["4.1"],
-        'Letters, <span class="v">subword</span> and words: length and vocabulary',
+        'Letters, <span class="v">subwords</span>, words',
         g,
-        "Letters: a small vocabulary, a long text. Words: a short text, a vocabulary that is never complete. Subword spells any word from a fixed vocabulary.",
-        h=540,
+        "Letters: a small vocabulary, a long text. Words: a short text, a vocabulary that is never complete. "
+        "Subwords spell any word from a fixed vocabulary.",
+        "One sentence of an opinion: 72 letters, 15 subword tokens of bge, 11 words (notebook 4.1.2).",
+        h=520,
     )
 
 
@@ -570,14 +598,14 @@ def context_window():
     g += txt(x0 + w, by + 76, "tokens per opinion (log scale)", 22, MUT, "end")
     fit = sum(v <= 512 for v in L) / len(L)
     med = int((L[len(L) // 2 - 1] + L[len(L) // 2]) / 2)
-    g += line(X(512), by - bh - 50, X(512), by, V, 4)
-    g += txt(X(512) - 14, by - bh - 24, "window: 512", 26, V, "end", 600, mono=True)
-    g += txt(X(512) - 14, by - bh + 10, f"{fit:.0%} fit", 26, V, "end", 600)
+    g += line(X(512), by - bh - 90, X(512), by, V, 4)
+    g += txt(X(512) - 14, by - bh - 64, "window: 512", 26, V, "end", 600, mono=True)
+    g += txt(X(512) - 14, by - bh - 30, f"{fit:.0%} fit", 26, V, "end", 600)
     g += build(
-        line(X(med), by - bh - 50, X(med), by, INK, 3, dash="8 6")
+        line(X(med), by - bh - 90, X(med), by, INK, 3, dash="8 6")
         + txt(
             X(med) + 14,
-            by - bh - 24,
+            by - bh - 64,
             f"median: {med:,} tokens",
             26,
             INK,
@@ -586,7 +614,7 @@ def context_window():
         )
         + txt(
             X(med) + 14,
-            by - bh - 4 + 34,
+            by - bh - 30,
             f"about {med / 512:.0f} windows",
             26,
             INK,
@@ -597,9 +625,11 @@ def context_window():
         "context-window",
         2,
         ["4.1"],
-        'Token lengths of the SCOTUS opinions against a <span class="v">window of 512</span>',
+        f'The SCOTUS opinions are typically about <span class="v">{round(med, -3):,.0f} tokens</span> long',
         g,
-        f"bge learned 512 position vectors, so its context window is 512 tokens. Of the {len(L):,} SCOTUS opinions, {fit:.0%} fit in one window.",
+        f"Our attention layer has a limited context window. "
+        f"With 512 tokens, only {fit:.0%} of the {len(L):,} opinions fit.",
+        "bge learned 512 position vectors, so its window is 512 tokens; all opinions counted with its tokenizer (notebook 4.1.4).",
         h=540,
     )
 
@@ -615,7 +645,7 @@ def tokenizer_decides():
     g = txt(
         x0,
         30,
-        "words of the same paragraph that fit in 510 tokens",
+        "words of the same paragraph that fit in 510 tokens: 512 minus [CLS] and [SEP]",
         26,
         INK,
         weight=600,
@@ -693,6 +723,73 @@ def no_order():
     )
 
 
+def timestamp():
+    g = txt(0, 36, "a timestamp: six cycles", 28, INK, weight=600)
+    g += txt(0, 92, "2/12/26 15:26:30", 44, INK, weight=600, mono=True)
+    fields = [
+        ("second", 30, 60, "60 s"),
+        ("minute", 26, 60, "1 hour"),
+        ("hour", 15, 24, "1 day"),
+        ("day", 2, 31, "1 month"),
+        ("month", 12, 12, "1 year"),
+        ("year", 26, 100, "100 years"),
+    ]
+    ww = 300
+    for k, (name, v, per, turn) in enumerate(fields):
+        y = 150 + k * 66
+        g += txt(0, y + 30, name, 24, INK, weight=600)
+        g += txt(110, y + 30, f"{v} of {per}", 22, MUT, mono=True)
+        pts = [
+            (260 + ww * t / 60, y + 22 - 18 * math.sin(2 * math.pi * t / 60))
+            for t in range(61)
+        ]
+        g += poly(pts, P, 3)
+        ph = v / per
+        g += circ(260 + ww * ph, y + 22 - 18 * math.sin(2 * math.pi * ph), 7, V)
+        g += txt(260 + ww + 20, y + 30, f"one turn: {turn}", 20, MUT)
+    x0, w = 900, 760
+    b = txt(
+        x0, 36, "a positional encoding: sines of six frequencies", 28, INK, weight=600
+    )
+    b += fo(
+        x0,
+        58,
+        w,
+        50,
+        r"\(p_{\mathrm{pos},\,i} = \sin\!\left(\mathrm{pos} \,/\, 10000^{2i/d}\right)\)",
+        28,
+        align="left",
+    )
+    X = lambda pos: x0 + 70 + (w - 90) * pos / 47
+    for i in range(6):
+        y = 150 + i * 66
+        om = 1 / 10000 ** (2 * i / 16)
+        b += txt(x0, y + 30, f"i = {i}", 22, MUT, mono=True)
+        b += poly(
+            [(X(t / 4), y + 22 - 18 * math.sin(om * t / 4)) for t in range(189)],
+            OK[2],
+            3,
+        )
+        b += circ(X(45), y + 22 - 18 * math.sin(om * 45), 7, V)
+    b += line(X(45), 136, X(45), 560, V, 2, dash="5 5")
+    b += txt(X(45), 588, "position 45: six values", 22, V, "middle", 600)
+    b += txt(X(0), 588, "0", 20, MUT, "middle", mono=True)
+    g += build(b)
+    return slide(
+        "timestamp",
+        3,
+        ["4.3"],
+        'A positional encoding is a <span class="v">timestamp</span>',
+        g,
+        "A timestamp tells moments apart with six cycles of different lengths, from seconds to centuries. "
+        "A positional encoding does the same for positions, with sines of different frequencies: "
+        "the fast ones tell neighbours apart, the slow ones far positions.",
+        "The sine encoding of the first transformer, d = 16 here (Vaswani et al. 2017). "
+        "bge learns its 512 position vectors instead (notebook 4.1.4).",
+        h=610,
+    )
+
+
 def cost():
     Ls = [(512, "1 MB"), (1024, "4 MB"), (2048, "16 MB"), (4096, "64 MB")]
     side = lambda L: 440 * L / 4096
@@ -706,22 +803,21 @@ def cost():
         sq += txt(x + s / 2, by - s - 14, mb, 24, V, "middle", 600, mono=True)
         g += sq if k == 0 else build(sq)
         x += s + 60
-    px = 1230
-    p = txt(px, 60, "parameters", 28, INK, weight=600)
-    for k, (L, _) in enumerate(Ls):
-        y = 110 + k * 90
-        p += rect(px, y, 300, 50, P)
-        p += txt(px + 320, y + 35, "16,640", 26, P, weight=600, mono=True)
-        p += txt(px - 14, y + 35, f"{L:,}", 22, MUT, "end", mono=True)
-    p += txt(px, 490, "the same at every length", 24, P, weight=600)
+    px = 1250
+    p = txt(px, 150, "O(L²)", 72, V, weight=600, mono=True)
+    p += txt(px, 220, "memory: (L, L) weights", 26, INK)
+    p += txt(px, 258, "compute: a score per pair", 26, INK)
+    p += txt(px, 330, "double L:", 26, INK, weight=600)
+    p += txt(px, 368, "4 × the memory and the work", 26, INK)
     g += build(p)
     return slide(
         "cost",
         3,
         ["4.4"],
-        'Attention weights and <span class="v">parameters</span> against the length L',
+        'Attention costs <span class="v">O(L²)</span>',
         g,
-        "The matrix of weights is (L, L): double the length and it holds four times as many numbers. The parameters are the projections, which act on every position alone, so their number does not depend on the length.",
+        "The matrix of weights is (L, L): double the length and it holds four times as many numbers, "
+        "at four times the work. A window of 4,096 needs 64 times what a window of 512 needs.",
         "The weights of one attention layer for one sequence, 4 bytes each (notebook 4.2.4).",
         h=560,
     )
@@ -817,8 +913,9 @@ def chunks():
     c += line(940, cy + 110, 1040, cy + 110, MUT, 2.5, marker="g")
     for k in range(6):
         c += rect(1060, cy + 20 + k * 30, 340, 24, P, op=0.9)
-    c += txt(1420, cy + 100, "(chunks, 1024)", 30, P, weight=600, mono=True)
-    c += txt(1420, cy + 140, "a matrix per document", 24, MUT)
+    c += txt(1420, cy + 90, "(C, D) = (51, 1024)", 24, P, weight=600, mono=True)
+    c += txt(1420, cy + 128, "C chunks of D numbers", 24, MUT)
+    c += txt(1420, cy + 166, "a batch: (B, C, D)", 24, MUT, mono=True)
     g += build(c)
     return slide(
         "chunks",
@@ -826,17 +923,18 @@ def chunks():
         ["4.8"],
         'A document longer than the window becomes <span class="v">chunks</span>',
         g,
-        "bge reads every chunk of at most 512 tokens into one vector, so a long document becomes a matrix (chunks, 1024).",
+        "bge reads every chunk of at most 512 tokens into one vector, so a long document becomes a matrix (C, D): "
+        "C chunks, D = 1,024 numbers each. A batch of B documents is (B, C, D).",
         h=580,
     )
 
 
 def chunk_cost():
     rows = [
-        ("512, 51 shared", "the cache", 168118, 84.3, 1.0, "95%"),
-        ("256, 25 shared", "smaller chunks", 333944, 84.6, 0.5, "98%"),
-        ("512, 128 shared", "more overlap", 199749, 100.7, 1.2, "95%"),
-        ("8,192, 819 shared", "a longer window", 13926, 80.8, 13.3, "47%"),
+        ("chunks of 512, 51 shared", "the cache", 168118, 84.3, 1.0, "95%"),
+        ("chunks of 256, 25 shared", "smaller chunks", 333944, 84.6, 0.5, "98%"),
+        ("chunks of 512, 128 shared", "more overlap", 199749, 100.7, 1.2, "95%"),
+        ("chunks of 8,192, 819 shared", "a longer window", 13926, 80.8, 13.3, "47%"),
     ]
     cols = [
         ("vectors to store", 0, 340000, "{:,}"),
@@ -892,7 +990,8 @@ def chunk_cost():
         'Vectors, tokens and attention weights per <span class="v">chunk setting</span>',
         g,
         "Smaller chunks give twice the vectors to store and aggregate; more overlap makes bge read more tokens. A window of 8,192 still leaves 47% of the opinions in chunks, at 13 times the attention weights.",
-        "All 7,800 opinions, counted from their lengths; nothing embedded (notebook 4.3.2).",
+        "All 7,800 opinions, counted from their lengths (notebook 4.3.2). Only the cache is embedded: "
+        "huggingface.co/datasets/pttrn-io/scotus-512-51-bge-large-en-v1.5",
         h=520,
     )
 
@@ -996,10 +1095,10 @@ def bets():
         )
         + card(
             "attention",
-            "bets on neither",
+            "bets on content",
             a,
-            "any position may matter, wherever it stands",
-            "what matters lies far apart",
+            "a position takes its meaning from the whole context: from what is there, not from how far away",
+            "what matters may lie near or far",
             "few examples: it must learn what a kernel is given",
             built=True,
         )
@@ -1012,7 +1111,8 @@ def bets():
         'Lesson 2: every block is a <span class="v">bet</span> on geometry',
         pic,
         "A kernel bets that what matters lies close together, a state that it comes in order. "
-        "Attention bets on neither: it lets the data say which positions matter.",
+        "Attention bets that it can learn which parts of the context shape the meaning of which "
+        "other parts, near or far.",
     )
 
 
@@ -1083,10 +1183,10 @@ def far_apart():
     )
     g += e
     rows = (("kernel", 220), ("state", 370), ("attention", 500))
+    subs = ("Conv1D", "GRU", "")
     for k, (name, y) in enumerate(rows):
-        r = txt(0, y + 30, name, 30, INK, weight=600) + row_cells(
-            x0, y, n, cw, 40, hot=(2, 45)
-        )
+        r = txt(0, y + 30, name, 30, INK, weight=600) + txt(0, y + 60, subs[k], 22, MUT)
+        r += row_cells(x0, y, n, cw, 40, hot=(2, 45))
         if k == 0:
             r += rect(x0 + 43 * cw, y - 6, 5 * cw, 52, "none", P, 4)
             r += txt(cx(45), y + 76, "field: 5", 22, P, "middle", 600)
@@ -1097,7 +1197,7 @@ def far_apart():
             r += txt(
                 (cx(2) + cx(45)) / 2,
                 y - 36,
-                "the task: 44 positions",
+                "t = 2 to t = 45: 44 positions",
                 24,
                 MUT,
                 "middle",
@@ -1105,7 +1205,15 @@ def far_apart():
         elif k == 1:
             for i in range(2, 45):
                 r += arc(cx(i) + 4, cx(i + 1) - 4, y - 3, 6, V, 2)
-            r += txt((cx(2) + cx(45)) / 2, y - 22, "43 steps", 24, V, "middle", 600)
+            r += txt(
+                (cx(2) + cx(45)) / 2,
+                y - 22,
+                "43 steps: the gradient vanishes",
+                24,
+                V,
+                "middle",
+                600,
+            )
         else:
             r += arc(cx(45), cx(2), y + 44, -36, V, 4, marker="v")
             r += txt((cx(2) + cx(45)) / 2, y + 112, "1 step", 24, V, "middle", 600)
@@ -1114,16 +1222,21 @@ def far_apart():
         "far-apart",
         1,
         ["4.3"],
-        'When what matters lies <span class="v">far apart</span>',
+        'What matters could be <span class="v">anywhere</span>',
         g,
-        "Only positions 2 and 45 decide, with noise in between. Two kernels see a field of 5, "
-        "a state carries position 2 through 43 steps, attention reaches it in one.",
+        "Suppose what happens at t = 45 takes its meaning from what happened at t = 2. "
+        "A kernel only sees its receptive field (goal 2.4); a state has to carry t = 2 through 43 "
+        "steps and its gradient vanishes on the way (goal 2.5, lesson 2 slide 14). "
+        "Attention can learn that the early peak, the word <i>judge</i> or the earlier beats "
+        "explain what happens now.",
         h=640,
     )
 
 
 def far_apart_curves():
     ks, at, maj = DATA["kernels"], DATA["attention"], DATA["majority"]
+    fl, kw = DATA["flops"], DATA["kernel_width"]
+    hit = next(i for i, a in enumerate(at) if a >= 0.9)
     x0, w, y0, hg = 150, 1200, 500, 430
     X = lambda e: x0 + w * (e - 1) / 29
     Y = lambda a: y0 - hg * (a - 0.4) / 0.6
@@ -1141,20 +1254,39 @@ def far_apart_curves():
     g += line(x0, Y(maj), x0 + w, Y(maj), MUT, 2.5, dash="3 7")
     g += txt(x0 + w + 20, Y(maj) - 6, "always “equal”: 0.56", 24, MUT)
     g += poly([(X(i + 1), Y(a)) for i, a in enumerate(ks)], P, 5)
-    g += txt(x0 + w + 20, Y(ks[-1]) + 30, "two kernels", 28, P, weight=600)
+    g += txt(x0 + w + 20, Y(ks[-1]) + 34, "two kernels of 3", 28, P, weight=600)
+    g += txt(
+        x0 + w + 20,
+        Y(ks[-1]) + 66,
+        f"{kw} channels · {fl['kernels'] / 1e3:.0f}k FLOPs per row",
+        22,
+        P,
+    )
     g += build(
         poly([(X(i + 1), Y(a)) for i, a in enumerate(at)], V, 5)
+        + circ(X(hit + 1), Y(at[hit]), 9, V)
+        + txt(X(hit + 1) + 22, Y(at[hit]) + 30, f"0.9 at epoch {hit + 1}", 24, V)
         + txt(x0 + w + 20, Y(at[-1]) + 10, "one attention block", 28, V, weight=600)
+        + txt(
+            x0 + w + 20,
+            Y(at[-1]) + 42,
+            f"{fl['attention'] / 1e3:.0f}k FLOPs per row",
+            22,
+            V,
+        )
     )
     return slide(
         "far-apart-curves",
         1,
         ["4.3"],
-        'We rebuilt the task: <span class="v">validation accuracy</span> per epoch',
+        '<span class="v">Showcase</span>: let’s test how this works',
         g,
-        "The two kernels stay at what always saying “equal” scores. "
-        "One attention block passes 0.9 at epoch 14 and ends at 0.999.",
-        "One seed, 4,000 training rows and 1,000 validation rows (notebook 4.2.1).",
+        "We created a dataset of 4,000 examples of this pattern, where t = 2 decides what "
+        "happens at t = 45. Two kernel layers of size 3 (a field of 5), widened to the same "
+        "FLOPs per row, do not learn it in 30 epochs. "
+        f"One attention block passes 0.9 after {hit + 1} epochs and reaches {at[-1]:.3f}.",
+        "One seed, 1,000 validation rows; FLOPs of one forward pass per row, as in lesson 3 "
+        "(notebook 4.2.1).",
         h=590,
     )
 
@@ -1189,10 +1321,10 @@ def matrix(x, y, rows, cols, cw, ch, col, op=0.9):
 def formula_qkv():
     g = fo(0, 0, 1720, 90, F_QKV, 46)
     g += txt(0, 150, "X", 30, INK, weight=600, mono=True)
+    g += txt(40, 150, "(L, D)", 24, MUT, mono=True)
     for i, w_ in enumerate(WORDS):
         g += txt(130, 196 + i * 56, w_, 24, INK, "end")
         g += vec(150, 188 + i * 56, P, 0.85, 6, 34, 42)
-    g += txt(150, 480, "(L, D)", 24, MUT, mono=True)
     parts = [
         ("Q", OK[1], "query", "what this position looks for"),
         ("K", OK[0], "key", "what it offers to the queries"),
@@ -1205,9 +1337,10 @@ def formula_qkv():
         b += line(640, yc, 700, yc, MUT, 2.5, marker="g")
         b += matrix(720, yc - 50, 5, 6, 30, 20, col)
         b += txt(920, yc - 8, f"{m} · {name}", 30, INK, weight=600)
+        b += txt(1150 if m != "K" else 1110, yc - 8, "(L, D)", 26, MUT, mono=True)
         b += txt(920, yc + 28, means, 24, MUT)
         g += build(b)
-    g += txt(720, 520, "each (L, D), three learned matrices W", 24, MUT, mono=False)
+    g += txt(480, 540, "three learned matrices W, each (D, D)", 24, MUT)
     return slide(
         "formula-qkv",
         3,
@@ -1216,7 +1349,7 @@ def formula_qkv():
         g,
         "Three learned matrices turn the vector of every position into a query, a key and a value. "
         "They are the parameters of attention, and they act on each position alone.",
-        h=540,
+        h=560,
     )
 
 
@@ -1269,9 +1402,19 @@ def formula_scores():
         lambda v: f"{v:.1f}",
         lambda v: 0.08 + 0.25 * max(0, v) / 1.3,
     )
-    g += txt(230, 540, "scores: query · key", 26, INK, weight=600)
-    g += txt(230, 572, "(L, L), one per pair", 24, MUT, mono=False)
-    g += txt(110, 140, "query ↓", 20, MUT, "middle")
+    g += txt(230, 112, "rows: queries · columns: keys", 22, MUT)
+    g += txt(230, 540, "scores: query · key ÷ √d", 26, INK, weight=600)
+    g += fo(
+        230,
+        552,
+        700,
+        50,
+        r"\((L, D) \times (L, D)^{\top} \to (L, L)\)",
+        28,
+        align="left",
+    )
+    g += txt(230, 640, "÷ √d: keeps values that are large by chance", 22, MUT)
+    g += txt(230, 668, "from taking over the softmax", 22, MUT)
     b = line(620, 335, 790, 335, MUT, 3, marker="g") + txt(
         705, 318, "softmax", 24, V, "middle", 600
     )
@@ -1288,7 +1431,8 @@ def formula_scores():
     )
     for i in range(5):
         b += txt(1310, 160 + i * cw + cw / 2 + 8, "Σ = 1", 22, V, mono=True)
-    b += txt(940, 540, "weights", 26, INK, weight=600)
+    b += txt(940, 112, "rows: queries · columns: keys", 22, MUT)
+    b += txt(940, 540, "weights (L, L)", 26, INK, weight=600)
     b += txt(940, 572, "every row sums to 1, as in the router of lesson 3", 24, MUT)
     g += build(b)
     return slide(
@@ -1300,7 +1444,53 @@ def formula_scores():
         "Every query is compared with every key: one score per pair. "
         "A softmax per row turns the scores into weights that sum to 1.",
         "Example numbers for one sentence; notebook 4.2.2 computes them for a layer.",
-        h=590,
+        h=690,
+    )
+
+
+def one_word():
+    i = WORDS.index("denied")
+    ws = WTS[i]
+    g = txt(0, 40, "the weights of “denied”: one row of (L, L)", 26, INK, weight=600)
+    x = 0
+    for j, (w_, v) in enumerate(zip(WORDS, ws, strict=True)):
+        x0 = 40 + j * 330
+        g += txt(x0 + 60, 96, f"{v:.2f}", 30, V, "middle", 600, mono=True)
+        g += txt(x0 + 120, 96, "×", 30, INK, "middle")
+        g += vec(x0 + 150, 86, OK[j], 0.95, 5, 26, 34)
+        g += txt(x0 + 215, 150, w_, 24, INK, "middle")
+        if j < 4:
+            g += txt(x0 + 310, 96, "+", 36, INK, "middle", 600)
+    ox, ow, oy = 40, 1400, 230
+    b = txt(0, oy - 20, "=  the new vector of “denied”", 26, INK, weight=600)
+    for j, v in enumerate(ws):
+        b += rect(ox + x, oy, ow * v, 70, OK[j], op=0.95)
+        if v >= 0.1:
+            b += txt(ox + x + ow * v / 2, oy + 46, WORDS[j], 24, BG, "middle", 600)
+        x += ow * v
+    b += rect(ox - 4, oy - 4, ow + 8, 78, "none", INK, 3)
+    b += txt(
+        ox,
+        oy + 120,
+        "still “denied”, with its whole context taken in:",
+        26,
+        INK,
+        weight=500,
+    )
+    b += txt(
+        ox, oy + 156, "most from appeal and court, which say what was denied", 26, MUT
+    )
+    g += build(b)
+    return slide(
+        "one-word",
+        3,
+        ["4.2"],
+        'Step 3 for one word: <span class="v">denied</span> takes in its context',
+        g,
+        "The new vector of denied is the weighted sum of the values of every word in the sentence, "
+        "with the weights of its row.",
+        "Example weights for one sentence.",
+        h=440,
     )
 
 
@@ -1339,21 +1529,11 @@ def formula_sum():
     g += build(
         "".join(mix(i) for i in (0, 1, 3, 4)) + txt(ox, 470, "out (L, D)", 22, MUT)
     )
-    g += build(
-        fo(
-            0,
-            500,
-            1720,
-            60,
-            r"\(\mathrm{out}_{\text{denied}} = .05\,v_{\text{the}} + .35\,v_{\text{court}} + .10\,v_{\text{denied}} + .05\,v_{\text{her}} + .45\,v_{\text{appeal}}\)",
-            34,
-        )
-    )
     return slide(
         "formula-sum",
         3,
         ["4.2"],
-        'Step 3: every position becomes a <span class="v">weighted sum</span> of all values',
+        'Step 3 for every word at once: <span class="v">(L, L) × (L, D)</span>',
         g,
         "(L, D) goes in and (L, D) comes out. The weight follows the scores, "
         "not how far apart two words stand.",
@@ -1387,10 +1567,11 @@ def weights_45():
         "weights-45",
         3,
         ["4.2"],
-        'The trained block: the weights of <span class="v">position 45</span>',
+        'Back to our <span class="v">toy example</span>',
         g,
-        "Position 45 gives its largest weight to position 2, 43 positions away. "
-        "The weights of the 48 positions sum to 1.",
+        "In our toy example we built positions 2 and 45 to give each other their meaning. "
+        "The trained attention layer indeed learns to pay attention to position 2 "
+        "in order to understand position 45.",
         "Head 1 of the attention block of the far-apart task, averaged over 1,000 validation rows (notebook 4.2.2).",
         h=520,
     )
@@ -1408,6 +1589,7 @@ def mask():
         return out
 
     pad = ["the", "court", "ruled", "[PAD]", "[PAD]"]
+    days = ["mon", "tue", "wed", "thu", "fri"]
     cw = 64
     fmt = lambda v: f".{min(99, round(v * 100)):02d}"
     shade = lambda v: min(1, v / 0.6)
@@ -1430,14 +1612,24 @@ def mask():
         (
             1300,
             "causal mask",
-            WORDS,
+            days,
             norm(base, lambda i, j: j <= i),
-            "decoder: sees only what came before",
+            "a forecast: no peeking at later days",
         ),
     ]
     for k, (x, name, labels, M, under) in enumerate(specs):
         p = txt(x, 30, name, 30, INK, weight=600)
-        p += grid(x, 90, M, cw, labels, ["" for _ in labels], fmt, shade, 18)
+        p += grid(
+            x,
+            90,
+            M,
+            cw,
+            labels,
+            labels if k == 2 else ["" for _ in labels],
+            fmt,
+            shade,
+            18,
+        )
         if k == 0:
             p += rect(x + 3 * cw, 88, 2 * cw, 5 * cw + 4, "none", V, 3, dash="8 6")
         p += txt(x, 90 + 5 * cw + 44, under, 24, MUT)
@@ -1448,10 +1640,54 @@ def mask():
         ["4.5"],
         'A <span class="v">mask</span> gives a weight of zero',
         g,
-        "A padding mask keeps the real words from weighing the padding. A causal mask lets every position "
-        "see only the positions before it: a decoder, which predicts the next token.",
+        "A padding mask keeps the real words from weighing the padding. A causal mask lets every day "
+        "see only the days before it, so a model that forecasts the weather cannot peek ahead in time.",
         "Example weights; notebook 4.2.5 reads them with and without the mask.",
         h=470,
+    )
+
+
+def heads_split():
+    D, h = 1024, 4
+    x0, w = 120, 1480
+    g = txt(0, 34, "the query of one position: D = 1,024 numbers", 26, INK, weight=600)
+    g += rect(x0, 60, w, 56, P, op=0.25)
+    for k in range(h):
+        x = x0 + k * w / h
+        g += rect(x + 3, 63, w / h - 6, 50, OK[k], op=0.9)
+        g += txt(
+            x + w / h / 2, 98, f"{D // h} numbers", 24, BG, "middle", 600, mono=True
+        )
+    b = ""
+    for k in range(h):
+        cx = x0 + k * w / h + w / h / 2
+        b += line(cx, 122, cx, 176, MUT, 2.5, marker="g")
+        b += rect(cx - 150, 182, 300, 72, BG, OK[k], 3)
+        b += txt(cx, 214, f"head {k + 1}", 26, INK, "middle", 600)
+        b += txt(cx, 242, f"attention on its {D // h}", 20, MUT, "middle")
+        b += line(cx, 258, cx, 300, MUT, 2.5, marker="g")
+    b += rect(x0, 306, w, 44, P, op=0.25)
+    for k in range(h):
+        b += rect(x0 + k * w / h + 3, 309, w / h - 6, 38, OK[k], op=0.6)
+    b += txt(x0 + w / 2 + 20, 380, "concat: 1,024 numbers again", 22, MUT)
+    b += line(x0 + w / 2, 354, x0 + w / 2, 392, MUT, 2.5, marker="g")
+    b += opbox(x0 + w / 2 - 100, 424, "Linear", 200, 56, 26)
+    g += build(b)
+    r = txt(0, 520, "so D mod heads = 0:", 28, INK, weight=600)
+    r += txt(330, 520, "1,024 / 4 = 256 ✓", 26, OK[2], weight=600, mono=True)
+    r += txt(720, 520, "1,024 / 16 = 64 ✓ (bge)", 26, OK[2], weight=600, mono=True)
+    r += txt(1220, 520, "1,024 / 3 = 341.3 ✗", 26, V, weight=600, mono=True)
+    g += build(r)
+    return slide(
+        "heads-split",
+        3,
+        ["4.6"],
+        'Multi-head: every head gets <span class="v">D / h</span> of the numbers',
+        g,
+        "The query, key and value of every position are cut into h pieces; every head computes its own "
+        "attention on its own piece, and a Linear layer mixes the joined pieces. "
+        "So the width D must be divisible by the number of heads.",
+        h=550,
     )
 
 
@@ -1488,17 +1724,17 @@ def multi_head():
     j += opbox(1510, 225, "concat", 200, 64, 26)
     j += line(1610, 260, 1610, 320, MUT, 2.5, marker="g")
     j += opbox(1510, 356, "Linear", 200, 64, 26)
-    j += txt(1610, 430, "16 heads of 64", 22, MUT, "middle")
-    j += txt(1610, 458, "→ one vector of 1024", 22, MUT, "middle")
+    j += txt(1610, 430, "16 heads × 64", 22, MUT, "middle")
+    j += txt(1610, 458, "= 1,024 again", 22, MUT, "middle")
     g += build(j)
     return slide(
         "multi-head",
         3,
         ["4.6"],
-        'Multi-head: several <span class="v">weighted sums</span> side by side',
+        'Every head learns its own <span class="v">pattern</span>',
         g,
-        "Every head has its own query, key and value, so every head can look at something else. "
-        "A Linear layer mixes the joined heads.",
+        "On its own 64 of the 1,024 numbers, every head of bge weighs the tokens in its own way: "
+        "the token before, the token after, the end of the text.",
         "Three of the 16 heads of bge-large in layer 10, on one sentence; rows are the tokens that look (notebook 4.2.6).",
         h=480,
     )
@@ -1620,19 +1856,30 @@ def long_context():
     specs = [
         (
             "compute it in tiles",
-            ["FlashAttention", "Dao et al. 2022", "memory grows with L, work with L²"],
+            [
+                "FlashAttention",
+                "Dao et al. 2022",
+                "memory O(L) · compute O(L²)",
+                "the exact (L, L), a tile at a time, never stored whole",
+            ],
         ),
         (
             "skip the pairs far apart",
             [
                 "a sliding window",
                 "Beltagy et al. 2020; Mistral 7B, Jiang et al. 2023",
-                "work grows with L × window",
+                "memory O(L·w) · compute O(L·w)",
+                "each row sees its w neighbours; the rest gets weight 0",
             ],
         ),
         (
             "spread it over GPUs",
-            ["Ring Attention", "Liu et al. 2023", "work L², shared out"],
+            [
+                "Ring Attention",
+                "Liu et al. 2023",
+                "compute O(L²), split over GPUs",
+                "keys and values go round the ring of GPUs",
+            ],
         ),
     ]
     for k, (head, notes) in enumerate(specs):
@@ -1668,7 +1915,8 @@ def long_context():
                 p += txt(x + n * cw + 14, 70 + s * 4 * cw + 48, f"GPU {s + 1}", 20, MUT)
         p += txt(x, 70 + n * cw + 44, notes[0], 24, INK, weight=600)
         p += txt(x, 70 + n * cw + 76, notes[1], 20, MUT)
-        p += txt(x, 70 + n * cw + 110, notes[2], 22, V)
+        p += txt(x, 70 + n * cw + 110, notes[2], 22, V, mono=True)
+        p += txt(x, 70 + n * cw + 142, notes[3], 19, MUT)
         g += p if k == 0 else build(p)
     return slide(
         "long-context",
@@ -1678,7 +1926,7 @@ def long_context():
         g,
         "Compute the matrix tile by tile, skip the pairs far apart, or spread it over many GPUs. "
         "Only skipping pairs makes the work smaller, and then a position no longer sees every other one.",
-        h=510,
+        h=560,
     )
 
 
@@ -1759,22 +2007,34 @@ def bpe_merges():
         )
     )
     rows = [
-        ("0", ["t", "##h", "##e", "c", "##o", "##u", "##r", "##t"], ""),
-        ("1", ["th", "##e", "c", "##o", "##u", "##r", "##t"], "t + ##h, 625,050 times"),
-        ("2", ["the", "c", "##o", "##u", "##r", "##t"], "th + ##e"),
-        ("50", ["the", "c", "##ou", "##r", "##t"], ""),
-        ("74", ["the", "court"], "court is one token"),
+        ("0", ["t", "##h", "##e", "c", "##o", "##u", "##r", "##t"]),
+        ("1", ["th", "##e", "c", "##o", "##u", "##r", "##t"]),
+        ("2", ["the", "c", "##o", "##u", "##r", "##t"]),
+        ("50", ["the", "c", "##ou", "##r", "##t"]),
+        ("74", ["the", "court"]),
     ]
-    for k, (m, toks, note) in enumerate(rows):
-        y = 64 + k * 74
+    # what happens between a row and the next, and after the last
+    notes = [
+        ("count the frequencies of pairs:", "t + ##h, 625,050 times"),
+        ("now the frequency of", "th + ##e is the highest"),
+        ("merge the most frequent", "pair, again and again"),
+        ("court is one token; the alphabet", "stays, as a backup: a, b, c, …"),
+    ]
+    for k, (m, toks) in enumerate(rows):
+        y = 64 + k * 80
         r = txt(x0 + 90, y + 34, f"merge {m}", 22, MUT, "end", mono=True)
         xx = x0 + 110
         for t in toks:
             w = 26 + 15 * len(t)
             r += tok(xx, y, t, w, PT, P, size=22, h=48, mono=True)
             xx += w + 8
-        if note:
-            r += txt(1300, y + 32, note, 24, V, weight=600)
+        if k >= 1:
+            a, b = notes[k - 1]
+            ny = y - 40 if k < 4 else y + 4
+            if k < 4:
+                r += line(1240, ny - 4, 1240, ny + 30, V, 2.5, marker="v")
+            r += txt(1264, ny + 4, a, 22, V, weight=600)
+            r += txt(1264, ny + 32, b, 22, V, weight=600, mono=k <= 2)
         g += build(r)
     return slide(
         "bpe-merges",
@@ -1785,7 +2045,7 @@ def bpe_merges():
         "Cleaning makes Court, court, and (court) one word. Then start from letters and merge the pair "
         "that occurs most often, again and again: every merge adds one token to the vocabulary.",
         "Pairs counted in 1,000 opinions of train (notebook 4.1.3).",
-        h=440,
+        h=460,
     )
 
 
@@ -1796,7 +2056,7 @@ def bpe_certiorari():
         ("500", ["cert", "##i", "##or", "##ar", "##i"]),
         ("1,326", ["certiorari"]),
     ]
-    g = txt(0, 30, "our vocabulary, built on the opinions", 28, INK, weight=600)
+    g = txt(0, 30, "our vocabulary, built on the Opinions corpus", 28, INK, weight=600)
     for k, (m, toks) in enumerate(rows):
         y = 60 + k * 74
         r = txt(150, y + 34, f"merge {m}", 22, MUT, "end", mono=True)
@@ -1829,15 +2089,30 @@ def bpe_certiorari():
     b += txt(x1, 298, "guitar: one token", 24, MUT)
     b += txt(x1, 336, "in our merges: never", 24, V, weight=600)
     g += build(b)
+    d = rect(0, 380, 1040, 96, BG, MUT, 2)
+    d += txt(20, 418, "certiorari", 24, INK, weight=600, mono=True)
+    d += txt(
+        190, 418, "the order by which the Supreme Court agrees to hear a case;", 22, INK
+    )
+    d += txt(
+        20,
+        454,
+        "a term we only see in legal texts: 1,435 times in 1,000 opinions",
+        22,
+        MUT,
+    )
+    g += d
     return slide(
         "bpe-certiorari",
         2,
         ["4.1"],
-        'The vocabulary follows the <span class="v">text it was built on</span>',
+        'BPE learns from the corpus <span class="v">which tokens to merge</span>',
         g,
-        "On the opinions, certiorari becomes one token at merge 1,326 and guitar never does. "
+        "Trained on our corpus, BPE meets certiorari often enough to merge it into one token at merge 1,326, "
+        "well within the budget of our vocabulary of 16,000 tokens. "
         "bge built its vocabulary on general English: four pieces for certiorari, one for guitar.",
-        h=380,
+        "BPE trained on 1,000 opinions of train (notebook 4.1.3).",
+        h=490,
     )
 
 
@@ -1849,9 +2124,24 @@ def parts():
             "why attention",
             'Why <span class="v">attention</span>',
             [
-                ("a bet", "every block assumes something about the data"),
-                ("far apart", "positions 2 and 45 decide"),
-                ("rebuilt", "the task, measured"),
+                (
+                    "assumptions about the data",
+                    "attention makes assumptions about the underlying geometry of the data",
+                ),
+                (
+                    "data as a hologram",
+                    (
+                        "attention integrates all information from the full context window "
+                        "into every single token, just like a hologram"
+                    ),
+                ),
+                (
+                    "showcase",
+                    (
+                        "we create a toy problem to illustrate how attention outperforms "
+                        "other approaches"
+                    ),
+                ),
             ],
         ),
         2: divider(
@@ -1860,8 +2150,8 @@ def parts():
             "tokens",
             'From text to <span class="v">tokens</span>',
             [
-                ("a chain", "from a text to its next token"),
-                ("subword", "between letters and words"),
+                ("subwords", "between letters and words, learned with BPE"),
+                ("a diagram", "from a text to its next token"),
                 ("the window", "a number of tokens, not of words"),
             ],
         ),
@@ -1901,19 +2191,14 @@ def parts():
             ],
         ),
         6: divider(
-            "part-next",
+            "part-streams",
             6,
-            "next",
-            'Next: <span class="v">two streams</span> and your design',
+            "two streams",
+            'Two streams, and <span class="v">your design</span>',
             [
-                (
-                    "two streams · follows",
-                    "what a second stream adds (goal 4.11, notebook 4.5)",
-                ),
-                (
-                    "attention in a design · follows",
-                    "where attention pays (goal 4.12, exercises)",
-                ),
+                ("a designed feature", "58 legal patterns beside bge's vectors"),
+                ("what a stream adds", "the same model, with and without it"),
+                ("your design", "where attention pays (exercise 4.6)"),
             ],
         ),
     }
@@ -1952,8 +2237,11 @@ def retrieve_rerank():
     g += line(1264, 234, 1300, 190, MUT, 2.5, marker="g")
     g += opbox(1310, 165, "cosine", 150, 60, 26)
     g += txt(1385, 230, "10 ms", 22, MUT, "middle", mono=True)
+    g += txt(1385, 258, "(39,056,) scores", 20, MUT, "middle", mono=True)
+    g += txt(1178, 206, "(1024,)", 20, MUT, "middle", mono=True)
     g += line(1460, 165, 1510, 165, MUT, 2.5, marker="g")
     g += txt(1520, 174, "top 20", 26, INK, weight=600)
+    g += txt(1520, 204, "20 chunk ids", 20, MUT, mono=True)
     x0, cw = 260, 56
     rule = {3, 9, 15}
     c = txt(0, 340, "cosine order", 26, INK, weight=600)
@@ -2031,37 +2319,545 @@ def retrieve_rerank():
 
 
 def passes():
-    x0, unit = 360, 1040 / 39056
-    g = txt(0, 30, "one question against 39,056 chunks", 28, INK, weight=600)
-    rows = (
-        ("rerank the top 20", 20, P, "0.3 s"),
-        ("rerank every chunk", 39056, V, "about 9 minutes, for every question again"),
+    g = txt(0, 34, "bge: question and chunk apart", 28, INK, weight=600)
+    g += tok(0, 64, "question", 160, BG, INK, size=22, h=44)
+    g += line(166, 86, 210, 86, MUT, 2.5, marker="g") + opbox(
+        220, 86, "bge", 90, 48, 22
     )
-    for k, (name, n, col, note) in enumerate(rows):
-        y = 80 + k * 130
-        r = txt(0, y + 40, name, 28, col, weight=600)
-        r += rect(x0, y, max(4, n * unit), 60, col, op=0.9)
+    g += line(310, 86, 350, 86, MUT, 2.5, marker="g") + vec(
+        360, 86, OK[0], 0.95, 5, 24, 24
+    )
+    g += tok(0, 128, "chunk", 160, PT, P, size=22, h=44)
+    g += line(166, 150, 210, 150, MUT, 2.5, marker="g") + opbox(
+        220, 150, "bge", 90, 48, 22
+    )
+    g += line(310, 150, 350, 150, MUT, 2.5, marker="g") + vec(
+        360, 150, P, 0.95, 5, 24, 24
+    )
+    g += txt(500, 156, "made once, stored", 22, MUT)
+    g += txt(
+        0, 214, "a new question: 1 pass + 39,056 cosines, 10 ms", 24, OK[2], weight=600
+    )
+    x1 = 900
+    b = txt(x1, 34, "reranker: question and chunk together", 28, INK, weight=600)
+    b += tok(x1, 96, "[CLS] question [SEP] chunk [SEP]", 420, PT, V, size=22, h=44)
+    b += line(x1 + 426, 118, x1 + 470, 118, MUT, 2.5, marker="g")
+    b += opbox(x1 + 480, 118, "reranker", 150, 48, 22)
+    b += line(x1 + 630, 118, x1 + 670, 118, MUT, 2.5, marker="g")
+    b += txt(x1 + 680, 126, "score", 24, INK, weight=600)
+    b += txt(x1, 184, "attention runs over both: nothing to store ahead", 22, MUT)
+    b += txt(x1, 214, "a new question: a pass per chunk", 24, V, weight=600)
+    g += build(b)
+    x0, unit = 360, 1240 / 39056
+    rows = (
+        ("bge", 1, OK[2], "10 ms"),
+        ("rerank the top 20", 20, P, "0.3 s"),
+        ("rerank every chunk", 39056, V, "about 9 minutes"),
+    )
+    r = txt(0, 290, "passes per question", 26, INK, weight=600)
+    for k, (name, n, col, t) in enumerate(rows):
+        y = 312 + k * 70
+        r += txt(0, y + 34, name, 24, col, weight=600)
+        w = max(4, n * unit)
+        r += rect(x0, y, w, 46, col, op=0.9)
         r += txt(
-            x0 + max(4, n * unit) + 18,
-            y + 40,
-            f"{n:,} passes",
-            28,
-            INK,
-            weight=600,
+            x0 + w + 14 if k < 2 else x0 + w - 14,
+            y + 32,
+            f"{n:,} · {t}",
+            24,
+            INK if k < 2 else BG,
+            "start" if k < 2 else "end",
+            600,
             mono=True,
         )
-        r += txt(x0, y + 94, note, 22, MUT)
-        g += r if k == 0 else build(r)
+    g += build(r)
     return slide(
         "passes",
         5,
         ["4.7"],
-        'Why the reranker only gets the top: a <span class="v">pass</span> per pair',
+        'Why the reranker only reads <span class="v">the top 20</span>',
         g,
-        "The cosine compares the question with 39,056 stored vectors in about 10 ms. "
-        "The reranker needs a pass for every pair, so it reads only the few the cosine took.",
+        "bge reads the question and every chunk apart, so the chunk vectors are made once and stored. "
+        "The reranker reads them together, so every new question costs a pass per chunk: "
+        "0.3 s for 20, about 9 minutes for all 39,056.",
         "Measured in notebook 4.4. That a reranker ranks better is the published rule of thumb (MS MARCO, Bajaj et al. 2016).",
-        h=360,
+        h=530,
+    )
+
+
+# ---------------------------------------------------------------- part 6
+STREAM_E, STREAM_R = OK[1], OK[0]  # embedding, regex: the colours of notebook 4.5
+
+
+def bits(x, y, vals, cw=34, ch=40, col=STREAM_R):
+    """A 0/1 vector as cells, the ones filled, centred on y."""
+    g = ""
+    for i, v in enumerate(vals):
+        g += rect(x + i * cw, y - ch / 2, cw - 4, ch, col if v else BG, col, 2)
+        g += txt(
+            x + i * cw + (cw - 4) / 2,
+            y + 8,
+            str(v),
+            20,
+            BG if v else MUT,
+            "middle",
+            600,
+            mono=True,
+        )
+    return g
+
+
+def designed_feature():
+    g = rect(0, 40, 560, 270, BG, MUT, 2)
+    lines = [
+        ("On writ of ", ("certiorari", "certiorari"), "."),
+        ("The search violated the ", ("Fourth Amendment", "amend:fourth"), ";"),
+        ("see Mapp v. Ohio, ", ("367 U.S. 643", "cite:US"), "."),
+        ("", ("Reversed", "reversed"), "."),
+    ]
+    for k, (pre, (hit, _), post) in enumerate(lines):
+        y = 100 + k * 62
+        g += (
+            f'<text x="24" y="{y}" font-family="{SANS}" font-size="26" fill="{INK}">{pre}'
+            f'<tspan fill="{STREAM_R}" font-weight="700">{hit}</tspan>{post}</text>'
+        )
+    g += txt(0, 26, "one chunk of an opinion (512 tokens)", 24, MUT)
+    # the learned stream
+    x0 = 700
+    e = line(570, 130, x0 - 10, 130, MUT, 2.5, marker="g")
+    e += opbox(x0, 130, "bge", 120, 56, 26)
+    e += line(x0 + 124, 130, x0 + 170, 130, MUT, 2.5, marker="g")
+    e += "".join(
+        rect(
+            x0 + 180 + i * 26,
+            110,
+            22,
+            40,
+            STREAM_E,
+            op=0.25 + 0.7 * ((i * 37) % 11) / 10,
+        )
+        for i in range(16)
+    )
+    e += txt(x0 + 180 + 16 * 26 + 10, 140, "…", 30, MUT)
+    e += txt(
+        x0 + 180,
+        186,
+        "1,024 numbers, learned: nobody can read them",
+        22,
+        STREAM_E,
+        weight=600,
+    )
+    g += build(e)
+    # the designed stream
+    names = [
+        "certiorari",
+        "amend:fourth",
+        "cite:US",
+        "reversed",
+        "antitrust",
+        "double jeopardy",
+    ]
+    r = line(570, 270, x0 - 10, 270, MUT, 2.5, marker="g")
+    r += opbox(x0, 270, "58 regexes", 160, 56, 24)
+    r += line(x0 + 164, 270, x0 + 200, 270, MUT, 2.5, marker="g")
+    vals = [1, 1, 1, 1, 0, 0]
+    cw = 60
+    r += bits(x0 + 210, 270, vals, cw=cw, ch=40)
+    r += txt(x0 + 210 + 6 * cw + 10, 280, "…", 30, MUT)
+    for i, n in enumerate(names):
+        cx = x0 + 210 + i * cw + (cw - 4) / 2
+        r += f'<text x="{cx:.0f}" y="306" font-family="{MONO}" font-size="18" fill="{MUT}" text-anchor="end" transform="rotate(-35 {cx:.0f} 306)">{n}</text>'
+    r += txt(
+        x0 + 210,
+        440,
+        "58 numbers, designed: a person chose each pattern",
+        22,
+        STREAM_R,
+        weight=600,
+    )
+    g += build(r)
+    s = txt(0, 510, "every chunk:", 24, INK, weight=600)
+    s += txt(170, 510, "(C, 1024)", 26, STREAM_E, weight=600, mono=True)
+    s += txt(340, 510, "and", 24, MUT)
+    s += txt(400, 510, "(C, 58)", 26, STREAM_R, weight=600, mono=True)
+    s += txt(540, 510, "· the same C chunks, row k is the same 512 tokens", 24, MUT)
+    g += build(s)
+    return slide(
+        "designed-feature",
+        6,
+        ["4.11"],
+        'A <span class="v">designed feature</span> beside the embedding',
+        g,
+        "A designed feature is a number a person chose to measure: here 58 legal patterns, found with regular expressions in every chunk. "
+        "An opinion becomes two matrices with one row per chunk: (C, 1024) from bge and (C, 58) of zeros and ones.",
+        "A schematic chunk; the patterns are those of legal_patterns.py (notebook 4.5.1). The pattern counts are published as huggingface.co/datasets/pttrn-io/scotus-512-51-regex.",
+        h=530,
+    )
+
+
+def fusion():
+    w, xe, xr = 330, 260, 1000
+    g = ""
+    for x, col, head, rows in (
+        (
+            xe,
+            STREAM_E,
+            "embedding stream",
+            [
+                ("(B, C, 1024) + mask", None),
+                ("Projection", "1024 → 64, every chunk"),
+                ("(B, C, 64)", None),
+                ("masked mean", "over the real chunks"),
+                ("(B, 64)", None),
+            ],
+        ),
+        (
+            xr,
+            STREAM_R,
+            "regex stream",
+            [
+                ("(B, C, 58) + mask", None),
+                ("masked mean", "the share of chunks per pattern"),
+                ("(B, 58)", None),
+                ("standardise", "mean and std of training"),
+                ("(B, 58)", None),
+            ],
+        ),
+    ):
+        g += rect(x, 0, w, 54, col, op=0.9) + txt(
+            x + w / 2, 36, head, 26, BG, "middle", 600
+        )
+        y = 70
+        for label, sub in rows:
+            if sub is None:
+                g += txt(x + w / 2, y + 24, label, 22, col, "middle", 600, mono=True)
+                y += 40
+            else:
+                g += line(x + w / 2, y - 12, x + w / 2, y + 4, MUT, 2, marker="g")
+                g += rect(x, y + 8, w, 56, BG, col, 2.5) + txt(
+                    x + w / 2, y + 36, label, 24, INK, "middle", 600
+                )
+                g += txt(x + w / 2, y + 58, sub, 18, MUT, "middle")
+                y += 84
+                g += line(x + w / 2, y - 12, x + w / 2, y + 2, MUT, 2, marker="g")
+    j = line(xe + w / 2, 400, 760, 448, MUT, 2.5, marker="g") + line(
+        xr + w / 2, 400, 920, 448, MUT, 2.5, marker="g"
+    )
+    j += opbox(690, 476, "Concatenate2D", 300, 56, 26)
+    j += txt(1010, 484, "(B, 64 + 58) = (B, 122)", 24, INK, weight=600, mono=True)
+    j += line(840, 506, 840, 534, MUT, 2.5, marker="g")
+    j += opbox(690, 564, "Projection 122 → 13", 300, 56, 24)
+    j += txt(1010, 572, "13 scores per opinion", 24, INK, weight=600)
+    j += txt(0, 484, "the fusion:", 26, V, weight=600)
+    g += build(j)
+    return slide(
+        "fusion",
+        6,
+        ["4.11"],
+        'Two streams, one <span class="v">fusion</span>',
+        g,
+        "Each stream goes through its own branch to one vector per opinion. "
+        "Joining the two vectors is the fusion: 64 + 58 = 122 numbers, and a linear head makes 13 scores.",
+        "In vectormesh: Parallel for the two branches, then Concatenate2D (notebook 4.5.2).",
+        h=610,
+    )
+
+
+def stream_scores():
+    x0, x1 = 420, 1600
+    sx = lambda f: x0 + (x1 - x0) * f / 0.8
+    g = line(x0, 370, x1 + 20, 370, MUT, 2.5, marker="g")
+    for t in (0, 0.2, 0.4, 0.6, 0.8):
+        g += line(sx(t), 370, sx(t), 380, MUT, 2) + txt(
+            sx(t), 410, f"{t:.1f}", 22, MUT, "middle"
+        )
+    g += txt(x1 + 20, 450, "test macro F1 →", 24, MUT, "end")
+    rows = [
+        ("a model that knows nothing", 0.03, 0, GREY, "≈ 0.03"),
+        ("regex alone", 0.390, 0, STREAM_R, "0.390"),
+        ("embedding alone", 0.673, 0.008, STREAM_E, "0.673 ± 0.008"),
+        ("both streams", 0.677, 0.007, OK[3], "0.677 ± 0.007"),
+    ]
+    for k, (name, m, sd, col, lab) in enumerate(rows):
+        y = (40, 120, 200, 254)[k]
+        r = line(x0, y, x1, y, RULE, 1.5, dash="4 6")
+        r += txt(x0 - 24, y + 9, name, 26, col if col != GREY else MUT, "end", 600)
+        if sd:
+            r += line(sx(m - sd), y, sx(m + sd), y, col, 5)
+        r += circ(sx(m), y, 13, col)
+        r += txt(
+            sx(m) + (24 if m < 0.6 else -24),
+            y - 22,
+            lab,
+            22,
+            INK,
+            "start" if m < 0.6 else "end",
+            600,
+            mono=True,
+        )
+        g += build(r)
+    s = (
+        line(sx(0.665), 244, sx(0.684), 244, STREAM_E, 3)
+        + line(sx(0.665), 234, sx(0.665), 254, STREAM_E, 3)
+        + line(sx(0.684), 234, sx(0.684), 254, STREAM_E, 3)
+    )
+    s += txt(
+        sx(0.665) - 16,
+        252,
+        "three seeds of the embedding alone: 0.665 to 0.684",
+        22,
+        STREAM_E,
+        "end",
+    )
+    g += build(s)
+    return slide(
+        "stream-scores",
+        6,
+        ["4.11"],
+        'Beside bge, the patterns add <span class="v">nothing visible</span>',
+        g,
+        "Alone, the 58 patterns score far above a model that knows nothing. "
+        "Beside bge they add nothing you can see: the seeds of one model lie further apart than the two means.",
+        "Mean ± std over seeds 0–2 (notebook 4.5.3). A model that always calls the largest area: F1 0.33 there, 0 on the other twelve, 0.33 / 13 ≈ 0.03.",
+        h=460,
+    )
+
+
+def already_carried():
+    x0, x1 = 600, 1600
+    sx = lambda f: x0 + (x1 - x0) * f
+    g = txt(
+        0,
+        30,
+        "a linear layer, 1024 → 58, reads bge's vector of a chunk: which patterns are in it?",
+        26,
+        INK,
+        weight=600,
+    )
+    g += line(x0, 380, x1 + 20, 380, MUT, 2.5, marker="g")
+    for t in (0, 0.25, 0.5, 0.75, 1):
+        g += line(sx(t), 380, sx(t), 390, MUT, 2) + txt(
+            sx(t), 420, f"{t:.0%}", 22, MUT, "middle"
+        )
+    g += txt(x1 + 20, 456, "precision at k on the test chunks →", 24, MUT, "end")
+    rows = [
+        (
+            "about the subject",
+            "amendments, doctrine",
+            0.008,
+            0.68,
+            OK[4],
+            "0.8%",
+            "68%",
+        ),
+        ("about the form", "citations, procedure", 0.06, 0.41, OK[1], "6%", "41%"),
+    ]
+    for k, (name, sub, guess, found, col, lg, lf) in enumerate(rows):
+        y = 130 + k * 150
+        r = txt(x0 - 30, y + 2, name, 28, col, "end", 600) + txt(
+            x0 - 30, y + 34, sub, 22, MUT, "end"
+        )
+        r += line(sx(guess), y, sx(found), y, col, 4, op=0.7)
+        r += f'<circle cx="{sx(guess):.1f}" cy="{y}" r="11" fill="{BG}" stroke="{col}" stroke-width="3"/>'
+        r += circ(sx(found), y, 14, col)
+        r += txt(sx(guess) - 12, y + 44, f"a guess {lg}", 22, MUT, "start")
+        r += txt(sx(found), y + 44, f"median {lf}", 22, col, "middle", 600)
+        g += build(r)
+    n = ""
+    for name, v, dy in (
+        ("Fourth Amendment", 0.73, -34),
+        ("antitrust", 0.72, -64),
+        ("freedom of speech", 0.31, -34),
+    ):
+        n += circ(sx(v), 130, 7, OK[4])
+        n += line(sx(v), 130 - 10, sx(v), 130 + dy + 8, OK[4], 1.5)
+        n += txt(sx(v), 130 + dy, f"{name} {v:.0%}", 22, INK, "middle")
+    g += build(n)
+    return slide(
+        "already-carried",
+        6,
+        ["4.11"],
+        'bge already carries <span class="v">the patterns</span>',
+        g,
+        "One linear layer reads from bge's vector of a chunk which patterns the chunk holds: a median of 68% for the patterns about the subject, where a guess finds 0.8%. "
+        "The patterns come from the same words bge read, so beside bge they bring little that is new.",
+        "Precision at k: of the k chunks the layer scores highest for a pattern, the share that holds it; k is the number of test chunks with the pattern (notebook 4.5.4).",
+        h=470,
+    )
+
+
+def when_it_adds():
+    g = txt(0, 30, "what an embedding cannot see", 28, INK, weight=600)
+    cases = [
+        (
+            "text it never read",
+            "past the window, data outside the text, what the aggregation throws away",
+        ),
+        ("the exact form of a string", "codes, amounts, statutes"),
+        ("words it rarely saw", "terms that were rare in its training text"),
+    ]
+    for k, (head, sub) in enumerate(cases):
+        y = 60 + k * 104
+        g += build(
+            rect(0, y, 700, 88, BG, STREAM_R, 2.5)
+            + txt(24, y + 38, head, 26, INK, weight=600)
+            + txt(24, y + 70, sub, 20, MUT)
+        )
+    # the statute example
+    x = 820
+    e = txt(x, 30, "two citations, one number apart", 28, INK, weight=600)
+    for k, (cite, area, col) in enumerate(
+        (
+            ("42 U.S.C. § 1983", "civil rights", OK[2]),
+            ("26 U.S.C. § 61", "taxation", OK[3]),
+        )
+    ):
+        y = 60 + k * 104
+        e += rect(x, y, 300, 88, PT, P, 2) + txt(
+            x + 150, y + 54, cite, 26, INK, "middle", 600, mono=True
+        )
+        e += line(x + 306, y + 44, x + 380, y + 44, MUT, 2.5, marker="g")
+        e += txt(x + 394, y + 54, area, 28, col, weight=600)
+    e += txt(
+        x, 300, "to an embedding they read almost the same;", 22, STREAM_E, weight=600
+    )
+    e += txt(x, 330, "a regex tells them apart exactly", 22, STREAM_R, weight=600)
+    g += build(e)
+    h = rect(0, 392, 1720, 96, BG, MUT, 2)
+    h += txt(24, 432, "hybrid search:", 26, V, weight=600)
+    h += txt(230, 432, "a word search (BM25) beside a dense retriever", 26, INK)
+    h += txt(
+        24,
+        468,
+        "BM25 wins on highly selective keywords, the dense retriever on other wordings; together they beat either alone",
+        22,
+        MUT,
+    )
+    g += build(h)
+    return slide(
+        "when-it-adds",
+        6,
+        ["4.11"],
+        'When a second stream <span class="v">does add</span>',
+        g,
+        "A designed feature adds where it carries what the embedding does not. "
+        "Search engines do this every day: a word search beside a dense retriever.",
+        "Karpukhin et al. 2020, sec. 5.3 (BM25 and dense retrieval); Chen et al. 2022 (the hybrid beats either alone, most clearly out of domain). "
+        "vectormesh: RegexVectorizer, ChunkedRegexVectorizer.",
+        h=500,
+    )
+
+
+def where_attention():
+    stages = [
+        ("chunk", "512 tokens", None, None),
+        ("bge", "(C, 1024)", "1", "within a chunk: 24 layers, done"),
+        ("Projection", "(C, 64)", None, None),
+        ("attention", "(C, 64)", "2", "across chunks: 4 heads, +16,640 parameters"),
+        ("aggregate", "(64,)", "3", "a weighted mean: one query, +65 parameters"),
+        ("Linear", "13 scores", None, None),
+    ]
+    w, gap = 220, 64
+    g = ""
+    for k, (name, shape, mark, note) in enumerate(stages):
+        x = k * (w + gap)
+        if k == 0:
+            g += rect(x, 60, w, 80, PT, P, 2.5) + txt(
+                x + w / 2, 110, name, 26, INK, "middle", 600
+            )
+        else:
+            g += line(x - gap + 4, 100, x - 6, 100, MUT, 2.5, marker="g")
+            dash = "8 6" if mark in ("2", "3") else ""
+            g += rect(x, 60, w, 80, BG, V if mark else MUT, 3, dash=dash) + txt(
+                x + w / 2, 110, name, 26, V if mark else INK, "middle", 600
+            )
+        g += txt(x + w / 2, 176, shape, 22, MUT, "middle", mono=True)
+    order = {"1": 0, "2": 1, "3": 2}
+    notes = sorted(
+        ((m, k, n) for k, (_, _, m, n) in enumerate(stages) if m),
+        key=lambda t: order[t[0]],
+    )
+    for m, k, note in notes:
+        x = k * (w + gap) + w / 2
+        y = 250 + order[m] * 64
+        a = circ(x, 40, 20, V) + txt(x, 49, m, 24, BG, "middle", 700)
+        a += line(x, 196, x, y - 10, V, 1.5, dash="4 4")
+        a += circ(x, y, 18, V) + txt(x, y + 8, m, 22, BG, "middle", 700)
+        a += (
+            txt(x + 32, y + 9, note, 24, INK)
+            if x < 900
+            else txt(x - 32, y + 9, note, 24, INK, "end")
+        )
+        g += build(a)
+    d = txt(0, 480, "trained on 4,000 opinions:", 26, INK, weight=600)
+    d += txt(
+        360,
+        480,
+        "835 of the largest area, down to 1 of the smallest",
+        26,
+        V,
+        weight=600,
+    )
+    g += build(d)
+    return slide(
+        "where-attention",
+        7,
+        ["4.12"],
+        'Where does attention <span class="v">pay</span>?',
+        g,
+        "Within a chunk bge has already attended, with 24 layers. "
+        "Across the chunks, attention adds parameters that 4,000 opinions must train, 835 for one area and 1 for another.",
+        "The design of exercise 4.6 (exercises/designs.py): attention in bge only, in the aggregation, or across the chunks.",
+        h=500,
+    )
+
+
+def your_study():
+    qs = [
+        ("Where does attention across chunks pay?", "attention, share"),
+        (
+            "What does the regex stream add for the small areas?",
+            "regex, at a small and a large share",
+        ),
+        ("What does the number of chunks cost?", "max_chunks, with attention"),
+    ]
+    g = txt(0, 30, "start from a question", 28, INK, weight=600)
+    for k, (q, axes) in enumerate(qs):
+        y = 56 + k * 120
+        g += build(
+            rect(0, y, 860, 100, BG, V, 2.5)
+            + txt(24, y + 42, q, 26, INK, weight=600)
+            + txt(24, y + 80, f"search: {axes}", 22, MUT, mono=True)
+        )
+    x = 960
+    steps = [
+        ("exercises/designs.py", "read the design, add a stage"),
+        ("exercises/study.py", "IDEA, EXPECTS, SPACE"),
+        ("make study LESSON=4", "the search"),
+        ("make optuna-dashboard", "read the runs"),
+        ("make page LESSON=4", "your reading, in your words"),
+        ("make share LESSON=4", "hand it in"),
+    ]
+    c = txt(x, 30, "the loop", 28, INK, weight=600)
+    for k, (cmd, what) in enumerate(steps):
+        y = 56 + k * 62
+        c += rect(x, y, 400, 48, PT, P, 2) + txt(
+            x + 16, y + 32, cmd, 20, INK, mono=True
+        )
+        c += txt(x + 420, y + 32, what, 22, MUT)
+        if k:
+            c += line(x + 200, y - 14, x + 200, y - 2, MUT, 2, marker="g")
+    g += build(c)
+    return slide(
+        "your-study",
+        7,
+        ["4.12"],
+        'Your study: <span class="v">where attention pays</span>',
+        g,
+        "Run part 1 of exercise 4.6 as it is handed out; part 2 is one study of your own in exercises/. "
+        "Pick a question, search its axes, and read the runs before you hand them in.",
+        "The nine steps are in docs/your-study.md, the same in every lesson.",
+        h=440,
     )
 
 
@@ -2083,20 +2879,23 @@ def deck():
             far_apart(),
             far_apart_curves(),
             d[2],
-            chain(),
-            text_to_vectors(),
             subword(),
             bpe_merges(),
             bpe_certiorari(),
+            text_to_vectors(),
+            chain(),
             context_window(),
             tokenizer_decides(),
             d[3],
             formula_qkv(),
             formula_scores(),
+            one_word(),
             formula_sum(),
             weights_45(),
             no_order(),
+            timestamp(),
             mask(),
+            heads_split(),
             multi_head(),
             llm_block(),
             one_step(),
@@ -2112,6 +2911,13 @@ def deck():
             retrieve_rerank(),
             passes(),
             d[6],
+            designed_feature(),
+            fusion(),
+            stream_scores(),
+            already_carried(),
+            when_it_adds(),
+            where_attention(),
+            your_study(),
         ]
     )
 
