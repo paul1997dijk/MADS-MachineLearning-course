@@ -315,8 +315,14 @@ function hideTip() { tip.style.display = "none"; }
 // every run, with its study
 const RUNS = DATA.studies.flatMap((s, i) => s.runs.filter(r => r.flops && r.acc != null)
   .map(r => ({...r, study: i, label: s.label, name: s.name})));
-function front(points) {
-  const sorted = [...points].sort((a, b) => a.flops - b.flops || b.acc - a.acc);
+// the cost on the x-axis of the Pareto plot: FLOPs per image, or parameters
+let costKey = "flops";
+const COST = {
+  flops: {title: "FLOPs per image", axis: "FLOPs per image (log scale)"},
+  params: {title: "parameters", axis: "parameters (log scale)"},
+};
+function front(points, key = "flops") {
+  const sorted = [...points].sort((a, b) => a[key] - b[key] || b.acc - a.acc);
   const out = []; let best = -1;
   for (const p of sorted) if (p.acc > best) { out.push(p); best = p.acc; }
   return out;
@@ -341,8 +347,11 @@ function renderFront() {
   $("#main").innerHTML = `
     <div class="row2">
     <section class="card">
-      <h2>Pareto front: accuracy against FLOPs per image</h2>
+      <h2 id="paretotitle">Pareto front: accuracy against ${COST[costKey].title}</h2>
       <p class="hint">Every run is a dot; the line is the front, the best accuracy for each cost. Pick a study to light it up; hover a dot for its run.</p>
+      <div class="controls"><span>cost on the x-axis</span><span class="seg" id="costseg" style="margin:0">
+        <button data-c="flops" aria-pressed="${costKey === "flops"}">FLOPs per image</button>
+        <button data-c="params" aria-pressed="${costKey === "params"}">parameters</button></span></div>
       <div class="chips" id="chips"></div>
       <div id="pareto"></div>
       <div class="legend">
@@ -363,14 +372,17 @@ function renderFront() {
   $("#chips").innerHTML = chips;
   $("#chips").addEventListener("click", e => { const b = e.target.closest(".chip"); if (!b) return;
     focus = +b.dataset.i; for (const c of document.querySelectorAll(".chip")) c.setAttribute("aria-pressed", c === b); drawPareto(); });
+  $("#costseg").addEventListener("click", e => { const b = e.target.closest("button"); if (!b) return;
+    costKey = b.dataset.c; for (const x of document.querySelectorAll("#costseg button")) x.setAttribute("aria-pressed", x === b);
+    $("#paretotitle").textContent = `Pareto front: accuracy against ${COST[costKey].title}`; drawPareto(); });
   drawPareto(); drawHeat();
 }
 
 function drawPareto() {
   const el = $("#pareto"); const W = Math.max(640, el.clientWidth), H = 440;
   const m = {l: 56, r: 24, t: 14, b: 44};
-  const all = [...RUNS, ...DATA.refs.map(r => ({...r, ref: true}))];
-  const accs = all.map(p => p.acc), fl = all.map(p => p.flops);
+  const all = [...RUNS, ...DATA.refs.map(r => ({...r, ref: true}))].filter(p => p[costKey] > 0);
+  const accs = all.map(p => p.acc), fl = all.map(p => p[costKey]);
   const x0 = Math.log10(Math.min(...fl) * 0.85), x1 = Math.log10(Math.max(...fl) * 1.15);
   const y0 = Math.floor(Math.min(...accs) * 20) / 20, y1 = Math.ceil(Math.max(...accs) * 50) / 50 + 0.005;
   const X = f => m.l + (Math.log10(f) - x0) / (x1 - x0) * (W - m.l - m.r);
@@ -380,25 +392,26 @@ function drawPareto() {
     g += `<line class="gridline" x1="${m.l}" x2="${W - m.r}" y1="${Y(a)}" y2="${Y(a)}"/>
           <text x="${m.l - 8}" y="${Y(a) + 4}" text-anchor="end">${a.toFixed(2)}</text>`;
   }
-  for (const d of [1e4, 2e4, 3e4, 5e4, 1e5, 2e5, 3e5, 5e5, 1e6]) {
+  const ticks = [3, 4, 5, 6, 7].flatMap(e => [1, 2, 3, 5].map(f => f * 10 ** e));
+  for (const d of ticks) {
     if (Math.log10(d) < x0 || Math.log10(d) > x1) continue;
     g += `<line class="gridline" x1="${X(d)}" x2="${X(d)}" y1="${m.t}" y2="${H - m.b}"/>
           <text x="${X(d)}" y="${H - m.b + 16}" text-anchor="middle">${fmtK(d)}</text>`;
   }
-  g += `<text x="${(W + m.l) / 2}" y="${H - 6}" text-anchor="middle">FLOPs per image (log scale) · better is up and to the left</text>
+  g += `<text x="${(W + m.l) / 2}" y="${H - 6}" text-anchor="middle">${COST[costKey].axis} · better is up and to the left</text>
         <text transform="translate(14 ${(H - m.b) / 2}) rotate(-90)" text-anchor="middle">validation accuracy</text>`;
-  const fr = front(all);
-  const steps = fr.map((p, i) => (i ? `H${X(p.flops)}V${Y(p.acc)}` : `M${X(p.flops)},${Y(p.acc)}`)).join("") + `H${W - m.r}`;
+  const fr = front(all, costKey);
+  const steps = fr.map((p, i) => (i ? `H${X(p[costKey])}V${Y(p.acc)}` : `M${X(p[costKey])},${Y(p.acc)}`)).join("") + `H${W - m.r}`;
   g += `<path d="${steps}" fill="none" stroke="var(--text-primary)" stroke-width="1.5" stroke-opacity=".7"/>`;
   const order = [...all].sort((a, b) => (a.study === focus) - (b.study === focus));
   let dots = "";
   order.forEach(p => {
-    const on = p.study === focus, cx = X(p.flops), cy = Y(p.acc);
+    const on = p.study === focus, cx = X(p[costKey]), cy = Y(p.acc);
     const idx = all.indexOf(p);
     if (p.ref) dots += `<circle cx="${cx}" cy="${cy}" r="5" fill="var(--surface-1)" stroke="var(--ref)" stroke-width="2" data-i="${idx}"/>`;
     else dots += `<circle cx="${cx}" cy="${cy}" r="${on ? 5 : 4}" fill="${on ? "var(--focus)" : "var(--muted-mark)"}" stroke="var(--surface-1)" stroke-width="2" data-i="${idx}"/>`;
   });
-  for (const p of fr) dots += `<circle cx="${X(p.flops)}" cy="${Y(p.acc)}" r="8" fill="none" stroke="var(--text-primary)" stroke-width="1.2" pointer-events="none"/>`;
+  for (const p of fr) dots += `<circle cx="${X(p[costKey])}" cy="${Y(p.acc)}" r="8" fill="none" stroke="var(--text-primary)" stroke-width="1.2" pointer-events="none"/>`;
   el.innerHTML = `<svg width="100%" viewBox="0 0 ${W} ${H}" role="img" aria-label="Pareto plot">${g}${dots}</svg>`;
   el.querySelector("svg").addEventListener("mousemove", ev => {
     const c = ev.target.closest("circle[data-i]"); if (!c) return hideTip();
