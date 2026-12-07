@@ -26,7 +26,7 @@ import datasets
 import designs  # ty: ignore[import-not-found]  (a script's own folder is on sys.path)
 import optuna
 from designs import DESIGN  # ty: ignore[import-not-found]
-from harness import EPOCHS, HARNESS  # ty: ignore[import-not-found]
+from harness import HARNESS  # ty: ignore[import-not-found]
 from huggingface_hub.utils import disable_progress_bars as hub_quiet
 from loguru import logger
 from torch import nn
@@ -37,22 +37,19 @@ from hpo.search import Choice, Config, Space
 
 # What is your study called? Your first name, a dash, and what it studies, in lowercase
 # letters, digits and dashes: "sam-kernel-on-the-fold".
-STUDY = "paul-moe-depth-small-with-longer-training"
+STUDY = "paul-moe-500pclass"
 
 # What does your study investigate, in a few words of your own? `builds_on` names the
 # idea yours starts from: the exercise as handed out (below), or an idea of the class by
 # its name as `make dashboard LESSON=3` shows it: builds_on="blissful-bee-18".
 IDEA = Idea.of(
-    "it investigates whether longer study time is the reason study 6 small widths had "
-    "low accuracy",
-    builds_on="transparent-dog-32",
+    "expecting the shared classifier combined with 64 width to stop overfitting",
+    builds_on="billowy-spoonbill-14",
 )
 
 # What do you expect to happen, and why? One line, written before you run. It is stored
 # with the study and never checked: it is there so the result can surprise you.
-EXPECTS = (
-    "expecting more accuracy after longer training. They were not done training yet"
-)
+EXPECTS = "expecting the shared classifier combined with 64 width to stop overfitting"
 
 # Which metric does the search maximise? "accuracy", or "macro_recall" when every class
 # should count as much, however rare. Every run logs both, and every metric per class.
@@ -76,12 +73,12 @@ SPACE = Space(
     {
         "dataset": "mix7",
         "encoder": "dinov2-small",
-        "per_class": 250,
+        "per_class": 500,
         "drop_domain": "none",
         "form": "flat",
         "input": "both",
-        "expert": Choice(["own-8", "own-16"]),
-        "depth": Choice([1, 2, 3, 5]),
+        "expert": "shared-64",
+        "depth": Choice([1, 3, 5]),
         "norm": "layer",
         "dropout": 0.0,
         "kernel": False,
@@ -94,7 +91,7 @@ SPACE = Space(
         "layer_skip": True,
         "n_experts": 10,
         "lr": 1e-3,
-        "epochs": EPOCHS,
+        "epochs": 8,
     }
 )
 
@@ -128,8 +125,8 @@ class Grid(optuna.samplers.BaseSampler):
         return combo[self.names.index(param_name)]
 
 
-# The grid of the search: every kind of expert at every depth.
-GRID = {"expert": ["own-8", "own-16"], "depth": [1, 2, 3, 5]}
+# The grid of the search: every depth in turn.
+GRID = {"depth": [1, 3, 5]}
 
 logger.remove()
 logger.add(sys.stderr, level="WARNING")
