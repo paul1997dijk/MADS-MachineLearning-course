@@ -37,19 +37,19 @@ from hpo.search import Choice, Config, Space
 
 # What is your study called? Your first name, a dash, and what it studies, in lowercase
 # letters, digits and dashes: "sam-kernel-on-the-fold".
-STUDY = "paul-moe-500pclass"
+STUDY = "paul-bigger-model-vs-dropout"
 
 # What does your study investigate, in a few words of your own? `builds_on` names the
 # idea yours starts from: the exercise as handed out (below), or an idea of the class by
 # its name as `make dashboard LESSON=3` shows it: builds_on="blissful-bee-18".
 IDEA = Idea.of(
-    "expecting the shared classifier combined with 64 width to stop overfitting",
-    builds_on="billowy-spoonbill-14",
+    "bigger model vs dropout",
+    builds_on="transparent-dog-32",
 )
 
 # What do you expect to happen, and why? One line, written before you run. It is stored
 # with the study and never checked: it is there so the result can surprise you.
-EXPECTS = "expecting the shared classifier combined with 64 width to stop overfitting"
+EXPECTS = "bigger model vs dropout"
 
 # Which metric does the search maximise? "accuracy", or "macro_recall" when every class
 # should count as much, however rare. Every run logs both, and every metric per class.
@@ -72,15 +72,15 @@ OBJECTIVE = "accuracy"
 SPACE = Space(
     {
         "dataset": "mix7",
-        "encoder": "dinov2-small",
-        "per_class": 500,
+        "encoder": "dinov2-base",
+        "per_class": 250,
         "drop_domain": "none",
         "form": "flat",
-        "input": "both",
-        "expert": "shared-64",
-        "depth": Choice([1, 3, 5]),
-        "norm": "layer",
-        "dropout": 0.0,
+        "input": "cls",
+        "expert": Choice(["own-8", "own-16", "shared-64"]),
+        "depth": 1,
+        "norm": "none",
+        "dropout": Choice([0.0, 0.2, 0.5]),
         "kernel": False,
         "conv_skip": False,
         "conv_norm": False,
@@ -88,7 +88,7 @@ SPACE = Space(
         "gate": False,
         "moe": True,
         "shared_classifier": False,  # set per trial by `expert`
-        "layer_skip": True,
+        "layer_skip": False,
         "n_experts": 10,
         "lr": 1e-3,
         "epochs": 8,
@@ -96,7 +96,7 @@ SPACE = Space(
 )
 
 # How many minutes do you give this study, on this machine?
-MINUTES = 120
+MINUTES = 90
 
 
 class Grid(optuna.samplers.BaseSampler):
@@ -125,8 +125,8 @@ class Grid(optuna.samplers.BaseSampler):
         return combo[self.names.index(param_name)]
 
 
-# The grid of the search: every depth in turn.
-GRID = {"depth": [1, 3, 5]}
+# The grid of the search: every kind of expert with every dropout.
+GRID = {"expert": ["own-8", "own-16", "shared-64"], "dropout": [0.0, 0.2, 0.5]}
 
 logger.remove()
 logger.add(sys.stderr, level="WARNING")
