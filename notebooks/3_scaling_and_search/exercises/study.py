@@ -99,7 +99,7 @@ SPACE = Space(
 )
 
 # How many minutes do you give this study, on this machine?
-MINUTES = 120
+MINUTES = 60
 
 
 class Grid(optuna.samplers.BaseSampler):
