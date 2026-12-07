@@ -450,6 +450,15 @@ const METRICS = {
   tend: {name: "train loss at the last epoch", get: rs => mean(rs.filter(r => r.tl.length).map(r => r.tl[r.tl.length - 1])), fmt: v => v.toFixed(2), high: "fits its own images worse"},
   n: {name: "number of runs", get: rs => rs.length, fmt: v => String(v), high: "more runs"},
 };
+// "all" puts the runs of every study together, each carrying its study as a setting
+let ALL = null;
+function vizData() {
+  if (vizStudy !== "all") return DATA.studies[vizStudy];
+  if (!ALL) ALL = {label: "All studies", name: "all studies", searched: ["study"],
+    runs: DATA.studies.flatMap(s => s.runs.map(r => ({...r, label: s.label, cfg: {study: s.label, ...r.cfg}})))};
+  return ALL;
+}
+const val = (r, k) => r.cfg[k] ?? "–";
 function mean(xs) { return xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : NaN; }
 
 // the settings that differ between the runs of a study, each as labelled groups
@@ -457,7 +466,7 @@ function axesOf(s) {
   const out = {};
   const keys = [...new Set(s.runs.flatMap(r => Object.keys(r.cfg || {})))];
   for (const k of keys) {
-    const vals = s.runs.map(r => r.cfg[k]);
+    const vals = s.runs.map(r => val(r, k));
     const uniq = [...new Set(vals.map(v => JSON.stringify(v)))].map(v => JSON.parse(v));
     if (uniq.length < 2) continue;
     const numeric = uniq.every(v => typeof v === "number");
@@ -485,7 +494,8 @@ function renderViz() {
       <h2>Study</h2>
       <p class="hint">Both pictures below show the runs of one study. Pick it here.</p>
       <div class="chips" id="vizchips">${withRuns.map(({s, i}) =>
-        `<button class="chip" data-i="${i}" aria-pressed="${i === vizStudy}" title="${esc(s.name)}">${esc(s.label)}</button>`).join("")}</div>
+        `<button class="chip" data-i="${i}" aria-pressed="${i === vizStudy}" title="${esc(s.name)}">${esc(s.label)}</button>`).join("")}
+        <button class="chip" data-i="all" aria-pressed="${vizStudy === "all"}" title="every run of every study together" style="font-weight:600">All studies</button></div>
       <p class="hint" id="vizname" style="margin:0"></p>
     </section>
     <section class="card">
@@ -502,7 +512,7 @@ function renderViz() {
       <div class="legend" id="curvelegend"></div>
     </section>`;
   $("#vizchips").addEventListener("click", e => { const b = e.target.closest(".chip"); if (!b) return;
-    vizStudy = +b.dataset.i; heatX = heatY = colorKey = null; hidden.clear();
+    vizStudy = b.dataset.i === "all" ? "all" : +b.dataset.i; heatX = heatY = colorKey = null; hidden.clear();
     for (const c of document.querySelectorAll("#vizchips .chip")) c.setAttribute("aria-pressed", c === b); drawViz(); });
   drawViz();
 }
@@ -513,13 +523,13 @@ function select(id, label, options, value) {
 }
 
 function drawViz() {
-  const s = DATA.studies[vizStudy];
+  const s = vizData();
   const axes = axesOf(s), keys = Object.keys(axes);
   const prefer = keys.filter(k => s.searched.includes(k)).concat(keys.filter(k => !s.searched.includes(k)));
   if (!keys.includes(heatX)) heatX = prefer[0] ?? null;
   if (heatY !== "" && (!keys.includes(heatY) || heatY === heatX)) heatY = prefer.find(k => k !== heatX) ?? "";
   if (!keys.includes(colorKey)) colorKey = prefer[0] ?? null;
-  $("#vizname").innerHTML = `<b>${esc(s.label)}</b> · ${esc(s.name)} · ${s.runs.length} runs · settings that differ between its runs: ${esc(keys.join(", ")) || "none"}`;
+  $("#vizname").innerHTML = `<b>${esc(s.label)}</b>${vizStudy === "all" ? "" : ` · ${esc(s.name)}`} · ${s.runs.length} runs · settings that differ between its runs: ${esc(keys.join(", ")) || "none"}`;
   $("#heatctl").innerHTML = keys.length
     ? select("hx", "columns", keys.map(k => [k, k]), heatX) +
       select("hy", "rows", [["", "(none)"], ...keys.filter(k => k !== heatX).map(k => [k, k])], heatY) +
@@ -539,11 +549,11 @@ function drawViz() {
 }
 
 function drawHeatViz() {
-  const s = DATA.studies[vizStudy], axes = axesOf(s), el = $("#vheat");
+  const s = vizData(), axes = axesOf(s), el = $("#vheat");
   if (!heatX) { el.innerHTML = `<p class="empty-note">Every run of this study had the same settings, so there is nothing to set against each other.</p>`; return; }
   const ax = axes[heatX], ay = heatY ? axes[heatY] : {labels: [""], of: () => ""};
   const M = METRICS[heatMetric];
-  const cell = (xl, yl) => s.runs.filter(r => ax.of(r.cfg[heatX]) === xl && (!heatY || ay.of(r.cfg[heatY]) === yl));
+  const cell = (xl, yl) => s.runs.filter(r => ax.of(val(r, heatX)) === xl && (!heatY || ay.of(val(r, heatY)) === yl));
   const vals = ay.labels.flatMap(yl => ax.labels.map(xl => cell(xl, yl))).filter(rs => rs.length).map(rs => M.get(rs)).filter(v => !isNaN(v));
   const lo = Math.min(...vals), hi = Math.max(...vals);
   const shade = v => 1 + Math.min(6, Math.floor((v - lo) / (hi - lo + 1e-12) * 7));
@@ -571,14 +581,18 @@ function drawHeatViz() {
 
 function drawCurves() {
   const el = $("#curves"); if (!el) return;
-  const s = DATA.studies[vizStudy], axes = axesOf(s);
+  const s = vizData(), axes = axesOf(s);
   const runs = s.runs.filter(r => r.vl.length || r.tl.length);
   if (!runs.length) { el.innerHTML = `<p class="empty-note">This study logged no losses per epoch.</p>`; $("#curvelegend").innerHTML = ""; return; }
   const ax = colorKey ? axes[colorKey] : {labels: ["all runs"], of: () => "all runs"};
-  const labels = ax.labels.slice(0, 8);
+  // past eight values the rest share one grey; for the studies, the eight newest keep a colour
+  const labels = colorKey === "study" ? ax.labels.slice(-8) : ax.labels.slice(0, 8);
+  const OTHER = "__other";
+  const group = l => labels.includes(l) ? l : OTHER;
   const slot = l => labels.indexOf(l);
+  const colour = l => slot(l) >= 0 ? `var(--series-${slot(l) + 1})` : "var(--muted-mark)";
   const W = Math.max(640, el.clientWidth), H = 400, m = {l: 52, r: 20, t: 12, b: 40};
-  const shown = runs.filter(r => slot(ax.of(colorKey ? r.cfg[colorKey] : "")) >= 0 && !hidden.has(ax.of(colorKey ? r.cfg[colorKey] : "")));
+  const shown = runs.filter(r => !hidden.has(group(ax.of(colorKey ? val(r, colorKey) : ""))));
   const series = r => [...(curveKind !== "train" ? [["val", r.vl]] : []), ...(curveKind !== "val" ? [["train", r.tl]] : [])];
   const ys = shown.flatMap(r => series(r).flatMap(([, c]) => c));
   const ep = Math.max(...runs.map(r => Math.max(r.vl.length, r.tl.length)));
@@ -596,11 +610,11 @@ function drawCurves() {
         <text transform="translate(14 ${(H - m.b) / 2}) rotate(-90)" text-anchor="middle">loss</text>`;
   let lines = "", hits = "";
   shown.forEach(r => {
-    const k = slot(ax.of(colorKey ? r.cfg[colorKey] : "")) + 1;
+    const stroke = colour(ax.of(colorKey ? val(r, colorKey) : ""));
     for (const [kind, c] of series(r)) {
       if (!c.length) continue;
       const d = c.map((v, i) => `${i ? "L" : "M"}${X(i + 1).toFixed(1)},${Y(v).toFixed(1)}`).join("");
-      lines += `<path d="${d}" fill="none" stroke="var(--series-${k})" stroke-width="${kind === "val" ? 2 : 1.5}" ${kind === "train" ? 'stroke-dasharray="5 4" stroke-opacity=".6"' : 'stroke-opacity=".85"'} stroke-linejoin="round"/>`;
+      lines += `<path d="${d}" fill="none" stroke="${stroke}" stroke-width="${kind === "val" ? 2 : 1.5}" ${kind === "train" ? 'stroke-dasharray="5 4" stroke-opacity=".6"' : 'stroke-opacity=".85"'} stroke-linejoin="round"/>`;
       hits += `<path d="${d}" fill="none" stroke="transparent" stroke-width="10" data-r="${s.runs.indexOf(r)}" data-k="${kind}"/>`;
     }
   });
@@ -614,15 +628,17 @@ function drawCurves() {
     const e = Math.max(1, Math.min(ep, Math.round((x - m.l) / (W - m.l - m.r) * (ep - 1) + 1)));
     const tv = r.tl[e - 1], vv = r.vl[e - 1];
     const minV = Math.min(...r.vl), at = r.vl.indexOf(minV) + 1;
-    showTip(ev, `<b>trial ${r.n}</b> · accuracy ${r.acc.toFixed(3)}${colorKey ? `<br><span class="k">${esc(colorKey)}</span> ${esc(ax.of(r.cfg[colorKey]))}` : ""}<br>epoch ${e}: validation <b>${vv != null ? vv.toFixed(3) : "–"}</b> · train <b>${tv != null ? tv.toFixed(3) : "–"}</b><br><span class="k">lowest validation loss ${minV.toFixed(3)} at epoch ${at} of ${r.vl.length}</span>`);
+    showTip(ev, `<b>${r.label && vizStudy === "all" ? esc(r.label) + " · " : ""}trial ${r.n}</b> · accuracy ${r.acc.toFixed(3)}${colorKey ? `<br><span class="k">${esc(colorKey)}</span> ${esc(ax.of(val(r, colorKey)))}` : ""}<br>epoch ${e}: validation <b>${vv != null ? vv.toFixed(3) : "–"}</b> · train <b>${tv != null ? tv.toFixed(3) : "–"}</b><br><span class="k">lowest validation loss ${minV.toFixed(3)} at epoch ${at} of ${r.vl.length}</span>`);
   });
   svg.addEventListener("mouseleave", hideTip);
-  const more = ax.labels.length > 8 ? ` · ${ax.labels.length - 8} more values not shown` : "";
+  const rest = ax.labels.length - labels.length;
+  const more = rest > 0 ? `<button class="chip" data-l="${OTHER}" aria-pressed="${!hidden.has(OTHER)}" style="display:inline-flex;align-items:center;gap:6px">
+      <svg width="18" height="8"><line x1="0" y1="4" x2="18" y2="4" stroke="var(--muted-mark)" stroke-width="2.5"/></svg>other (${rest}: ${esc(ax.labels.filter(l => !labels.includes(l)).join(", "))})</button>` : "";
   $("#curvelegend").innerHTML = (colorKey ? `<span>${esc(colorKey)}:</span>` : "") + labels.map((l, i) =>
     `<button class="chip" data-l="${esc(l)}" aria-pressed="${!hidden.has(l)}" style="display:inline-flex;align-items:center;gap:6px">
-      <svg width="18" height="8"><line x1="0" y1="4" x2="18" y2="4" stroke="var(--series-${i + 1})" stroke-width="2.5"/></svg>${esc(l)}</button>`).join("") +
+      <svg width="18" height="8"><line x1="0" y1="4" x2="18" y2="4" stroke="var(--series-${i + 1})" stroke-width="2.5"/></svg>${esc(l)}</button>`).join("") + more +
     `<span style="margin-left:8px"><svg width="22" height="8"><line x1="0" y1="4" x2="22" y2="4" stroke="var(--text-secondary)" stroke-width="2"/></svg> validation
-     <svg width="22" height="8"><line x1="0" y1="4" x2="22" y2="4" stroke="var(--text-secondary)" stroke-width="1.5" stroke-dasharray="5 4"/></svg> train</span>${more}`;
+     <svg width="22" height="8"><line x1="0" y1="4" x2="22" y2="4" stroke="var(--text-secondary)" stroke-width="1.5" stroke-dasharray="5 4"/></svg> train</span>`;
   $("#curvelegend").onclick = e => { const b = e.target.closest(".chip"); if (!b) return;
     const l = b.dataset.l; hidden.has(l) ? hidden.delete(l) : hidden.add(l); drawCurves(); };
 }
