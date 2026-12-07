@@ -15,6 +15,7 @@ with everything inside, so it opens in any browser without a server.
 """
 
 import argparse
+import ast
 import base64
 import html
 import json
@@ -55,6 +56,37 @@ def trials_of(name: str) -> list[optuna.trial.FrozenTrial]:
     return study.get_trials(states=[optuna.trial.TrialState.COMPLETE])
 
 
+def best_of(
+    done: list[optuna.trial.FrozenTrial], runs_name: str, summaries: dict
+) -> dict | None:
+    """The best run of a study: every setting it ran with (the searched ones and the
+    fixed ones, from the config it logged), how long it trained, and the winner's rerun."""
+    if not done:
+        return None
+    t = max(done, key=lambda t: t.value if t.value is not None else -1.0)
+    config = t.user_attrs.get("config", {})
+    if isinstance(config, str):
+        config = ast.literal_eval(config)
+    curve = t.user_attrs.get("accuracy")
+    rerun = None
+    if runs_name in summaries:
+        for r in trials_of(runs_name):
+            if (
+                r.user_attrs.get("name") == "winner"
+                or r.user_attrs.get("role") == "winner"
+            ):
+                rerun = r.value
+    return {
+        "n": t.number,
+        "acc": t.value,
+        "config": config,
+        "epochs": len(curve) if isinstance(curve, list) else None,
+        "best_epoch": curve.index(max(curve)) + 1 if isinstance(curve, list) else None,
+        "seconds": t.user_attrs.get("train_seconds"),
+        "rerun": rerun,
+    }
+
+
 def studies(lesson: int, folder: Path) -> list[dict]:
     summaries = {
         s.study_name: s
@@ -71,7 +103,8 @@ def studies(lesson: int, folder: Path) -> list[dict]:
         attrs = s.user_attrs
         searched = [a for a in str(attrs.get("searched_axes", "")).split(",") if a]
         runs = []
-        for t in trials_of(s.study_name):
+        done = trials_of(s.study_name)
+        for t in done:
             runs.append(
                 {
                     "n": t.number,
@@ -90,12 +123,20 @@ def studies(lesson: int, folder: Path) -> list[dict]:
                 "expects": attrs.get("expects", ""),
                 "searched": searched,
                 "runs": runs,
+                "best": best_of(done, f"{s.study_name}-runs", summaries),
             }
         )
     waiting = pending(folder)
     if waiting and waiting["name"] not in {s["name"] for s in out}:
         out.append(
-            {**waiting, "idea_name": "", "parent": "", "searched": [], "runs": []}
+            {
+                **waiting,
+                "idea_name": "",
+                "parent": "",
+                "searched": [],
+                "runs": [],
+                "best": None,
+            }
         )
     for i, s in enumerate(out, 1):
         s["label"] = f"Study {i}"
@@ -210,6 +251,11 @@ th, td { text-align: left; padding: 6px 10px 6px 0; border-bottom: 1px solid var
 th { color: var(--text-secondary); font-weight: 500; }
 td.num, th.num { text-align: right; }
 .empty-note { color: var(--text-secondary); font-style: italic; }
+.settings { max-width: 560px; }
+.settings tr.on td { background: color-mix(in srgb, var(--focus) 8%, transparent); }
+.settings td:first-child { padding-left: 8px; }
+.tag { font-size: 11px; color: var(--focus); border: 1px solid var(--focus); border-radius: 10px; padding: 0 7px; }
+.k { color: var(--text-secondary); font-size: 12px; }
 .row2 { display: grid; grid-template-columns: 1fr; gap: 18px; }
 </style>
 </head>
@@ -372,6 +418,29 @@ function drawHeat() {
 
 // ---------- a study's tab ----------
 let view = "words";
+const fmtVal = v => typeof v === "number" && !Number.isInteger(v)
+  ? String(+v.toPrecision(4)) : String(v);
+function bestCard(s) {
+  const b = s.best;
+  if (!b) return `<section class="card"><h2>Settings of the best run</h2>
+    <p class="empty-note">No runs yet, so no best run.</p></section>`;
+  const keys = Object.keys(b.config);
+  const searched = keys.filter(k => s.searched.includes(k));
+  const fixed = keys.filter(k => !s.searched.includes(k));
+  const row = (k, on) => `<tr${on ? ' class="on"' : ""}><td>${esc(k)}</td><td><b>${esc(fmtVal(b.config[k]))}</b></td>
+    <td>${on ? '<span class="tag">searched</span>' : '<span class="k">fixed</span>'}</td></tr>`;
+  const note = "expert" in b.config
+    ? `<p class="hint" style="margin-top:8px">The setting <b>expert</b> sets the width of every expert and whether they share one classifier; <b>shared_classifier</b> below shows the value in <code>SPACE</code>, which <b>expert</b> overrides.</p>` : "";
+  const trained = b.epochs ? ` · trained ${b.epochs} epoch${b.epochs === 1 ? "" : "s"}, best at epoch ${b.best_epoch}` : "";
+  const secs = b.seconds ? ` · ${Math.round(b.seconds)} s of training` : "";
+  const rerun = b.rerun != null ? ` · rerun as the winner: <b>${b.rerun.toFixed(3)}</b>` : "";
+  return `<section class="card">
+    <h2>Settings of the best run</h2>
+    <p class="hint">Trial ${b.n}, accuracy <b>${b.acc.toFixed(3)}</b>${trained}${secs}${rerun}. The searched settings are what this study's search chose; the fixed ones were the same in every run.</p>
+    <table class="settings"><thead><tr><th>setting</th><th>value</th><th></th></tr></thead><tbody>
+    ${searched.map(k => row(k, true)).join("")}${fixed.map(k => row(k, false)).join("")}
+    </tbody></table>${note}</section>`;
+}
 function renderStudy(i) {
   const s = DATA.studies[i];
   const runs = [...s.runs].sort((a, b) => b.acc - a.acc);
@@ -397,6 +466,7 @@ function renderStudy(i) {
       </div>
       <div class="drawing" id="drawing"></div>
     </section>
+    ${bestCard(s)}
     <section class="card">
       <h2>Best runs</h2>
       ${runs.length ? `<table><thead><tr><th>trial</th><th class="num">accuracy</th><th class="num">FLOPs</th><th class="num">parameters</th>${keys.map(k => `<th>${esc(k)}</th>`).join("")}</tr></thead><tbody>
