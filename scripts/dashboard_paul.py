@@ -348,7 +348,7 @@ function renderFront() {
     <div class="row2">
     <section class="card">
       <h2 id="paretotitle">Pareto front: accuracy against ${COST[costKey].title}</h2>
-      <p class="hint">Every run is a dot; the line is the front, the best accuracy for each cost. Pick a study to light it up; hover a dot for its run.</p>
+      <p class="hint">Every run is a dot. Pick a study: its runs light up, and the solid line is the front as it stood after that study (the best accuracy for each cost among the studies up to it); the dashed line is the front of all studies. Hover a dot for its run.</p>
       <div class="controls"><span>cost on the x-axis</span><span class="seg" id="costseg" style="margin:0">
         <button data-c="flops" aria-pressed="${costKey === "flops"}">FLOPs per image</button>
         <button data-c="params" aria-pressed="${costKey === "params"}">parameters</button></span></div>
@@ -358,7 +358,9 @@ function renderFront() {
         <span class="dot" style="background:var(--focus)"></span> chosen study
         <span class="dot" style="background:var(--muted-mark)"></span> other studies
         <span class="dot" style="border:2px solid var(--ref);width:10px;height:10px"></span> heads of Part 1
-        <svg width="26" height="10"><line x1="0" y1="5" x2="26" y2="5" stroke="var(--text-primary)" stroke-width="1.5"/></svg> front
+        <svg width="26" height="10"><line x1="0" y1="5" x2="26" y2="5" stroke="var(--text-primary)" stroke-width="1.5"/></svg> front up to the chosen study
+        <svg width="26" height="10"><line x1="0" y1="5" x2="26" y2="5" stroke="var(--text-secondary)" stroke-width="1.2" stroke-dasharray="4 4"/></svg> front of all studies
+        <span class="dot" style="background:var(--muted-mark);opacity:.35"></span> later studies
       </div>
     </section>
     <section class="card">
@@ -400,22 +402,27 @@ function drawPareto() {
   }
   g += `<text x="${(W + m.l) / 2}" y="${H - 6}" text-anchor="middle">${COST[costKey].axis} · better is up and to the left</text>
         <text transform="translate(14 ${(H - m.b) / 2}) rotate(-90)" text-anchor="middle">validation accuracy</text>`;
-  const fr = front(all, costKey);
-  const steps = fr.map((p, i) => (i ? `H${X(p[costKey])}V${Y(p.acc)}` : `M${X(p[costKey])},${Y(p.acc)}`)).join("") + `H${W - m.r}`;
-  g += `<path d="${steps}" fill="none" stroke="var(--text-primary)" stroke-width="1.5" stroke-opacity=".7"/>`;
+  // the front as it stood after the chosen study: the heads of Part 1 and the studies up to it
+  const upto = all.filter(p => p.ref || p.study <= focus);
+  const fr = front(upto, costKey), whole = front(all, costKey);
+  const later = whole.some(p => !fr.includes(p));
+  const stair = pts => pts.map((p, i) => (i ? `H${X(p[costKey])}V${Y(p.acc)}` : `M${X(p[costKey])},${Y(p.acc)}`)).join("") + `H${W - m.r}`;
+  if (later) g += `<path d="${stair(whole)}" fill="none" stroke="var(--text-secondary)" stroke-width="1.2" stroke-dasharray="4 4" stroke-opacity=".8"/>`;
+  g += `<path d="${stair(fr)}" fill="none" stroke="var(--text-primary)" stroke-width="1.5" stroke-opacity=".8"/>`;
   const order = [...all].sort((a, b) => (a.study === focus) - (b.study === focus));
   let dots = "";
   order.forEach(p => {
     const on = p.study === focus, cx = X(p[costKey]), cy = Y(p.acc);
     const idx = all.indexOf(p);
     if (p.ref) dots += `<circle cx="${cx}" cy="${cy}" r="5" fill="var(--surface-1)" stroke="var(--ref)" stroke-width="2" data-i="${idx}"/>`;
-    else dots += `<circle cx="${cx}" cy="${cy}" r="${on ? 5 : 4}" fill="${on ? "var(--focus)" : "var(--muted-mark)"}" stroke="var(--surface-1)" stroke-width="2" data-i="${idx}"/>`;
+    else dots += `<circle cx="${cx}" cy="${cy}" r="${on ? 5 : 4}" fill="${on ? "var(--focus)" : "var(--muted-mark)"}"${p.study > focus ? ' fill-opacity=".35"' : ""} stroke="var(--surface-1)" stroke-width="2" data-i="${idx}"/>`;
   });
   for (const p of fr) dots += `<circle cx="${X(p[costKey])}" cy="${Y(p.acc)}" r="8" fill="none" stroke="var(--text-primary)" stroke-width="1.2" pointer-events="none"/>`;
   el.innerHTML = `<svg width="100%" viewBox="0 0 ${W} ${H}" role="img" aria-label="Pareto plot">${g}${dots}</svg>`;
   el.querySelector("svg").addEventListener("mousemove", ev => {
     const c = ev.target.closest("circle[data-i]"); if (!c) return hideTip();
-    const p = all[+c.dataset.i]; const onFront = fr.includes(p) ? " · <b>on the front</b>" : "";
+    const p = all[+c.dataset.i];
+    const onFront = fr.includes(p) ? ` · <b>on the front up to ${esc(DATA.studies[focus].label)}</b>` : !p.ref && p.study > focus ? " · <span class=\"k\">a later study</span>" : "";
     showTip(ev, p.ref
       ? `<b>${esc(p.label)}</b>${onFront}<br>accuracy <b>${p.acc.toFixed(3)}</b><br><span class="k">FLOPs</span> ${fmtInt(p.flops)} · <span class="k">params</span> ${fmtInt(p.params)}`
       : `<b>${esc(p.label)}</b> · trial ${p.n}${onFront}<br><span class="k">${esc(p.name)}</span><br>accuracy <b>${p.acc.toFixed(3)}</b><br><span class="k">FLOPs</span> ${fmtInt(p.flops)} · <span class="k">params</span> ${fmtInt(p.params)}${settings(p.set) ? `<br><span class="k">${esc(settings(p.set))}</span>` : ""}`);
