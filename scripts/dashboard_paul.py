@@ -19,7 +19,6 @@ import ast
 import base64
 import html
 import json
-import re
 from datetime import datetime
 from pathlib import Path
 
@@ -38,17 +37,26 @@ def folder_of(lesson: int) -> Path:
 
 def pending(folder: Path) -> dict | None:
     """The study in study.py, read from its text, for a study that has not run yet."""
-    text = (folder / "study.py").read_text(encoding="utf-8")
-    name = re.search(r'^STUDY = "([^"]+)"', text, re.MULTILINE)
-    if not name:
+    found: dict[str, str] = {}
+    tree = ast.parse((folder / "study.py").read_text(encoding="utf-8"))
+    for node in tree.body:
+        if not (isinstance(node, ast.Assign) and isinstance(node.targets[0], ast.Name)):
+            continue
+        target, value = node.targets[0].id, node.value
+        if target == "IDEA" and isinstance(value, ast.Call) and value.args:
+            value = value.args[0]  # Idea.of("...", builds_on=...)
+        if target in ("STUDY", "IDEA", "EXPECTS"):
+            try:
+                found[target] = str(ast.literal_eval(value))
+            except ValueError:
+                continue
+    if "STUDY" not in found:
         return None
-    idea = re.search(r"IDEA = Idea\.of\(\s*((?:\"[^\"]*\"\s*)+),", text)
-    expects = re.search(r"^EXPECTS = \(?\s*((?:\"[^\"]*\"\s*)+)", text, re.MULTILINE)
-
-    def joined(m: re.Match | None) -> str:
-        return "".join(re.findall(r'"([^"]*)"', m.group(1))) if m else ""
-
-    return {"name": name.group(1), "idea": joined(idea), "expects": joined(expects)}
+    return {
+        "name": found["STUDY"],
+        "idea": found.get("IDEA", ""),
+        "expects": found.get("EXPECTS", ""),
+    }
 
 
 def trials_of(name: str) -> list[optuna.trial.FrozenTrial]:

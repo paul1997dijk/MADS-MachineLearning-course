@@ -37,19 +37,22 @@ from hpo.search import Choice, Config, Space
 
 # What is your study called? Your first name, a dash, and what it studies, in lowercase
 # letters, digits and dashes: "sam-kernel-on-the-fold".
-STUDY = "paul-full-data-base-encoder"
+STUDY = "paul-changing-experts-width"
 
 # What does your study investigate, in a few words of your own? `builds_on` names the
 # idea yours starts from: the exercise as handed out (below), or an idea of the class by
 # its name as `make dashboard LESSON=3` shows it: builds_on="blissful-bee-18".
 IDEA = Idea.of(
-    "Using the full data makes that the accuracy can increase somewhat",
-    builds_on="blithe-grouse-54",
+    'I\'m investigating whether I can get "good" results with less parameters',
+    builds_on="embellished-turtle-80",
 )
 
 # What do you expect to happen, and why? One line, written before you run. It is stored
 # with the study and never checked: it is there so the result can surprise you.
-EXPECTS = "I'm expecting now that the gap is due to incorporating all data"
+EXPECTS = (
+    "I'm trying to create a high accuracy without breaking the bank. "
+    "I hope to find results near 0.85"
+)
 
 # Which metric does the search maximise? "accuracy", or "macro_recall" when every class
 # should count as much, however rare. Every run logs both, and every metric per class.
@@ -73,11 +76,11 @@ SPACE = Space(
     {
         "dataset": "mix7",
         "encoder": "dinov2-base",
-        "per_class": Choice([250, 500, PER_CLASS_ALL]),
+        "per_class": PER_CLASS_ALL,
         "drop_domain": "none",
         "form": "flat",
         "input": "cls",
-        "expert": "own-8",
+        "expert": Choice(["own-8", "own-12", "own-13", "own-15"]),
         "depth": 1,
         "norm": "none",
         "dropout": 0.0,
@@ -86,27 +89,32 @@ SPACE = Space(
         "conv_norm": False,
         "skip": False,
         "gate": False,
-        "moe": True,
+        "moe": Choice([True, False]),
         "shared_classifier": False,  # set per trial by `expert`
         "layer_skip": False,
-        "n_experts": 10,
+        "n_experts": Choice([2, 4, 10]),
         "lr": 1e-3,
         "epochs": EPOCHS,
     }
 )
 
 # How many minutes do you give this study, on this machine?
-MINUTES = 60
+MINUTES = 120
 
 
 class Grid(optuna.samplers.BaseSampler):
     """Every combination of `grid` in turn, in a shuffled order, then all of them again,
     so each gets as many trials as the minutes allow. Optuna's own GridSampler stops
-    the study after one round."""
+    the study after one round. `grid` is either axes and their values (every
+    combination of them) or a list of the exact combinations to run."""
 
-    def __init__(self, grid: dict[str, list]) -> None:
-        self.names = list(grid)
-        self.combos = list(itertools.product(*grid.values()))
+    def __init__(self, grid: dict[str, list] | list[dict]) -> None:
+        if isinstance(grid, dict):
+            self.names = list(grid)
+            self.combos = list(itertools.product(*grid.values()))
+        else:
+            self.names = list(grid[0])
+            self.combos = [tuple(c[n] for n in self.names) for c in grid]
         random.Random(0).shuffle(self.combos)
         self.other = optuna.samplers.RandomSampler()
 
@@ -125,8 +133,15 @@ class Grid(optuna.samplers.BaseSampler):
         return combo[self.names.index(param_name)]
 
 
-# The grid of the search: every share of the data in turn.
-GRID = {"per_class": [250, 500, PER_CLASS_ALL]}
+# The grid of the search: four ways to spend about 32k FLOPs per image, from a big router
+# to none. FLOPs = 1536 x experts + 2178 x width (dinov2-base, CLS); n_experts does not
+# matter for the plain head (moe False).
+GRID = [
+    {"moe": True, "n_experts": 10, "expert": "own-8"},  # 32,784: study 10, the control
+    {"moe": True, "n_experts": 4, "expert": "own-12"},  # 32,280
+    {"moe": True, "n_experts": 2, "expert": "own-13"},  # 31,386
+    {"moe": False, "n_experts": 10, "expert": "own-15"},  # 32,670: a plain head
+]
 
 logger.remove()
 logger.add(sys.stderr, level="WARNING")
