@@ -1,16 +1,36 @@
-# Where the idea of a study came from: the literature, theory, or my own idea.
-# `uv run scripts/dashboard_paul.py --lesson 3` shows it on the study's tab, above the design.
-# Per study (its STUDY name): `source`, a few words, and `text`, what happened.
+# Per study (its STUDY name): where its idea came from, what changed compared with the
+# previous study, and what it showed. `uv run scripts/dashboard_paul.py --lesson 3` shows
+# it on the study's tab, above the design. Every key may be left out:
+# - `source`: a few words on where the idea came from (the literature, theory, my own idea)
+# - `text`: what happened, in a few sentences
+# - `changed`: what changed compared with the previous study
+# - `showed`: what the study showed
+
+["paul-3-layers-conv-double-2stride"]
+changed = """The start: the input folded into a 2D grid, then 3 blocks of Conv2d (stride 2) → \
+GELU → Conv2d (stride 2), replacing the pooling."""
+showed = """0.581 at 169k FLOPs: far below the linear head. The convolutions lose information."""
 
 ["paul-3kernel-loop-skip-added-plus-bn"]
 source = "my own idea, from the literature"
 text = """My idea: "the skip step, as used in literature helps the model be more accurate". \
 I asked whether ResNet also adds a BatchNorm at the skip step, and added it to the conv loop."""
+changed = """A skip and BatchNorm added to the conv loop; per_class 250, width 16, depth 2 and \
+dropout 0 fixed."""
+showed = """0.594 at 79k FLOPs: the skip barely helps, and the conv route stays weak."""
 
 ["paul-moe-plain"]
 source = "advice on approach"
 text = """I asked how to use a mixture of experts as efficiently as possible. \
 That was a question about the approach, not explicitly about the literature."""
+changed = """The conv loop taken out; a mixture of experts instead: 10 experts of width 32, \
+depth 1, both vectors, 8 epochs."""
+showed = """0.830 at 85k FLOPs: a big jump, and the first point on my front."""
+
+["paul-moe-width-experiment"]
+changed = """The width of the experts searched: 8, 16, 32, 64 and 128."""
+showed = """0.843 at 294k FLOPs. Widths 8 to 64 are on the front; width 128 loses to the \
+linear head."""
 
 ["paul-moe-shared-classifier"]
 source = "asked: what the literature says"
@@ -19,10 +39,39 @@ In the literature (Switch Transformer, Mixtral) the experts replace only the hid
 one classifier is shared behind the router. I added that to this study. My next line on the \
 page: "I want to follow the literature on MoE and try whether a shared classifier helps shift \
 the Pareto front to fewer parameters per accuracy." """
+changed = """One classifier shared by all experts; width 128 left out of the search."""
+showed = """0.838 at 155k FLOPs: 27% fewer parameters at the same FLOPs, but it costs \
+accuracy at width 8 and 16."""
+
+["paul-moe-depth-x-width"]
+changed = """Own classifiers at width 8 and 16, a shared one at width 64, each searched with \
+depth 1 to 5."""
+showed = """0.839 at 155k FLOPs: depth lowers the accuracy at every width."""
 
 ["paul-moe-depth-small-with-longer-training"]
 source = "my own choice, from the literature (ResNet)"
 text = """Asked where the skip should go, I chose "a skip around every layer as in ResNet"."""
+changed = """Only own-8 and own-16; LayerNorm and a skip around every layer; training until \
+patience instead of 8 epochs."""
+showed = """0.814 at 75k FLOPs: the depth penalty disappears, mostly because of LayerNorm and \
+the skip, not because of the extra training time."""
+
+["paul-moe-500pclass"]
+changed = """shared-64 only; 500 images per class; LayerNorm and a skip per layer; 8 epochs."""
+showed = """0.856 at 253k FLOPs: much less overfitting, but the projected skip adds about \
+98k FLOPs, so it is not on the front."""
+
+["paul-bigger-model-vs-dropout"]
+changed = """dinov2-base with the CLS vector only; back to study 6's front (depth 1, 250 per \
+class, no LayerNorm or skip); dropout searched."""
+showed = """0.864 at 155k FLOPs: 2.5 to 5 points more at the same FLOPs. Dropout hurts the \
+narrow experts."""
+
+["paul-full-data-base-encoder"]
+changed = """own-8 only; images per class searched: 250, 500 or all; training until \
+patience."""
+showed = """0.842 at 32.8k FLOPs: all data adds about 4 points at the same FLOPs, and puts \
+the point on the class front."""
 
 ["paul-changing-experts-width"]
 source = "asked: data, other students and theory"
@@ -30,3 +79,7 @@ text = """I asked what the assistant would change, based on my studies, the othe
 runs and theory. Its answer used the MoE literature: a mixture of experts pays off when the \
 experts are much bigger than the router; at width 8 the router took 47% of the FLOPs. \
 I agreed and wrote IDEA and EXPECTS myself."""
+changed = """All data; the same FLOPs (about 32k) spent in four ways: 10 experts × width 8, \
+4 × 12, 2 × 13, or a plain head of width 15."""
+showed = """0.852 at 32.3k FLOPs: fewer experts that are wider do better, with fewer \
+parameters (4 × 12: 57k against 98k)."""

@@ -109,13 +109,14 @@ def best_of(
 
 
 def inspirations(folder: Path) -> dict[str, dict]:
-    """Where the idea of each study came from, as `inspiration.toml` in the lesson's
-    exercises folder says: per study name a `source` and a `text`. Empty without it."""
+    """Where the idea of each study came from, what changed compared with the previous
+    study and what it showed, as `inspiration.toml` in the lesson's exercises folder says:
+    per study name a `source`, a `text`, `changed` and `showed`. Empty without it."""
     path = folder / "inspiration.toml"
     if not path.exists():
         return {}
     return {
-        name: {"source": str(v.get("source", "")), "text": str(v.get("text", ""))}
+        name: {k: str(v.get(k, "")) for k in ("source", "text", "changed", "showed")}
         for name, v in tomllib.loads(path.read_text(encoding="utf-8")).items()
     }
 
@@ -730,8 +731,13 @@ function renderStudy(i) {
     </section>
     ${s.inspiration ? `<section class="card">
       <h2>Where the idea came from</h2>
-      <p class="hint" style="margin-bottom:8px"><span class="tag">${esc(s.inspiration.source)}</span></p>
-      <p style="margin:0">${esc(s.inspiration.text)}</p>
+      ${s.inspiration.source || s.inspiration.text ? `
+        ${s.inspiration.source ? `<p class="hint" style="margin-bottom:8px"><span class="tag">${esc(s.inspiration.source)}</span></p>` : ""}
+        <p style="margin:0 0 12px">${esc(s.inspiration.text)}</p>` : `<p class="hint">No source noted: the idea came out of my previous studies.</p>`}
+      <dl>
+        ${s.inspiration.changed ? `<dt>What changed</dt><dd>${esc(s.inspiration.changed)} <span class="k">(compared with the previous study)</span></dd>` : ""}
+        ${s.inspiration.showed ? `<dt>What it showed</dt><dd>${esc(s.inspiration.showed)}</dd>` : ""}
+      </dl>
     </section>` : ""}
     <section class="card">
       <h2>Design</h2>
