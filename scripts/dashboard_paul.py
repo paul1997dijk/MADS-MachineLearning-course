@@ -19,6 +19,7 @@ import ast
 import base64
 import html
 import json
+import tomllib
 from datetime import datetime
 from pathlib import Path
 
@@ -107,6 +108,18 @@ def best_of(
     }
 
 
+def inspirations(folder: Path) -> dict[str, dict]:
+    """Where the idea of each study came from, as `inspiration.toml` in the lesson's
+    exercises folder says: per study name a `source` and a `text`. Empty without it."""
+    path = folder / "inspiration.toml"
+    if not path.exists():
+        return {}
+    return {
+        name: {"source": str(v.get("source", "")), "text": str(v.get("text", ""))}
+        for name, v in tomllib.loads(path.read_text(encoding="utf-8")).items()
+    }
+
+
 def studies(lesson: int, folder: Path) -> list[dict]:
     summaries = {
         s.study_name: s
@@ -161,8 +174,10 @@ def studies(lesson: int, folder: Path) -> list[dict]:
                 "best": None,
             }
         )
+    inspiration = inspirations(folder)
     for i, s in enumerate(out, 1):
         s["label"] = f"Study {i}"
+        s["inspiration"] = inspiration.get(s["name"])
         for kind, suffix in (("words", ""), ("math", "-math")):
             path = folder / f"model-{s['name']}{suffix}.svg"
             s[kind] = (
@@ -713,6 +728,11 @@ function renderStudy(i) {
         <dt>Runs</dt><dd>${runs.length}${top ? ` · best <b>${top.acc.toFixed(3)}</b> at ${fmtInt(top.flops)} FLOPs, ${fmtInt(top.params)} parameters` : ""}</dd>
       </dl>
     </section>
+    ${s.inspiration ? `<section class="card">
+      <h2>Where the idea came from</h2>
+      <p class="hint" style="margin-bottom:8px"><span class="tag">${esc(s.inspiration.source)}</span></p>
+      <p style="margin:0">${esc(s.inspiration.text)}</p>
+    </section>` : ""}
     <section class="card">
       <h2>Design</h2>
       <div class="seg" role="group" aria-label="drawing">

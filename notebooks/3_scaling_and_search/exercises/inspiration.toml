@@ -1,0 +1,32 @@
+# Where the idea of a study came from: the literature, theory, or my own idea.
+# `uv run scripts/dashboard_paul.py --lesson 3` shows it on the study's tab, above the design.
+# Per study (its STUDY name): `source`, a few words, and `text`, what happened.
+
+["paul-3kernel-loop-skip-added-plus-bn"]
+source = "my own idea, from the literature"
+text = """My idea: "the skip step, as used in literature helps the model be more accurate". \
+I asked whether ResNet also adds a BatchNorm at the skip step, and added it to the conv loop."""
+
+["paul-moe-plain"]
+source = "advice on approach"
+text = """I asked how to use a mixture of experts as efficiently as possible. \
+That was a question about the approach, not explicitly about the literature."""
+
+["paul-moe-shared-classifier"]
+source = "asked: what the literature says"
+text = """After study 4 I asked: "what is according to literature the best place to place a MoE?" \
+In the literature (Switch Transformer, Mixtral) the experts replace only the hidden layer and \
+one classifier is shared behind the router. I added that to this study. My next line on the \
+page: "I want to follow the literature on MoE and try whether a shared classifier helps shift \
+the Pareto front to fewer parameters per accuracy." """
+
+["paul-moe-depth-small-with-longer-training"]
+source = "my own choice, from the literature (ResNet)"
+text = """Asked where the skip should go, I chose "a skip around every layer as in ResNet"."""
+
+["paul-changing-experts-width"]
+source = "asked: data, other students and theory"
+text = """I asked what the assistant would change, based on my studies, the other students' \
+runs and theory. Its answer used the MoE literature: a mixture of experts pays off when the \
+experts are much bigger than the router; at width 8 the router took 47% of the FLOPs. \
+I agreed and wrote IDEA and EXPECTS myself."""
