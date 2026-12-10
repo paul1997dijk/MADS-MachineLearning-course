@@ -400,17 +400,47 @@ the choices. The five views are the same every lesson and stand in this order:
    components, a circle where two paths join; a run without a graph lists the layers its
    forward pass ran), every param, and its loss and score epoch by epoch.
 2. **Learning curves**: the train and test loss of every trial per epoch, per size group.
+   Pointing at a line shows the card of its trial; a click opens the whole run under the
+   picture. A row of chips regroups the same curves into panels by parameters, by data share
+   (lesson 3; a decade of images per class each) and by parameters per training image
+   (under 1, 1 to 3, over 3).
 3. **Heatmaps**: one grid at a time. A chip per pair of axes on the card shows its grid
-   over every search that tried both, every data share together; a chip per data share
-   narrows it to that share, on the rows, columns and size of the whole grid, so what the
-   share did not try shows as hatched cells. A cell is the median of its trials above the baseline, with its count and
+   over every search that tried both, every part of the class together. Every axis the
+   card never pools over (lesson 3: encoder and data share) has a row of chips, also when
+   the class tried one value of it; a chip narrows the grid to that value, and the rows
+   combine, so one grid can be a single encoder at a single data share. A chip says in
+   brackets how many trials its part holds and hides when that part holds none. A part
+   keeps the rows, columns and size of the whole grid, so what it did not try shows as
+   hatched cells. Beside every grid stands the lesson's colour scale, with a black bar
+   from the lowest cell of that grid to its highest. A cell is the median of its trials above the baseline, with its count and
    its students. One of the two axes may be a cost (parameters, FLOPs), read per half a
    power of ten (10ⁿ, 3·10ⁿ); a width at its nearest power of two, dropout in steps of 0.05.
+   Under the heatmaps stands the lesson's own picture; where it draws trials (lesson 3: a
+   plain head against a head with an option), a trial has the card and the click of the
+   Pareto curve, and opens the whole run under that picture.
 4. **What a choice moved**: per search, how far switching one choice moved the median,
-   a dot per search and per value of the axis never pooled over.
-5. **Ideas to build on**: a card per idea of a student: what it builds on, its question,
-   what its final changed against its parent or the handed-out design, its score, cost
-   and parameters, and the `builds_on` line to copy into `study.py`.
+   a dot per search and per value of the axis never pooled over. Pointing at a dot shows
+   who ran the search, its idea and how far the median moved; a click opens, under the
+   picture, the best trial of that search on the side of the switch that scored higher.
+5. **Ideas to build on**: one list, a row per idea of a student, the best score first.
+   A row holds the idea's tags and student, what its final changed against its parent
+   (or the handed-out design; four changes, the rest in the open row), its score with a
+   bar from the lower Tukey fence of the finals (or the lowest final, when that is higher)
+   to the highest, so a final far under the rest gets a stub with a dashed end and the
+   others keep their room; then the points it gained
+   on the final of the idea it builds on, its cost, and two counts: ↑ how many ideas it
+   builds on, up the whole chain to the handed-out design, and ↓ how many build on it
+   directly, with every idea further down beside it (`↓ 12 · 48 in all`). A click on a
+   column sorts the list (score, gain, cost, ↑, ↓, start). A click on a tag or a change
+   keeps the ideas that carry it (a change by what the final holds after it: `width
+   128 → 64` keeps every idea whose final went to width 64), on ↑ the idea's chain, on
+   ↓ the idea with every idea that builds on it, read from the handed-out design down;
+   the filter stands above the list with its count and goes with ×. The chips of the
+   students narrow the list beside it. The handed-out idea heads the list, so the ideas
+   that build on it are one click away. A click on a row opens it: its question, what it
+   builds on (a link that shows and lights that row), every change, its score per class,
+   cost and parameters, and the `builds_on` line to copy into `study.py`. A page opened
+   at `#idea-<name>` opens on that row.
 
 Beside the pages of the lessons stands one over the lessons,
 `artefacts/class-analysis/course/index.html`, behind the chip "over the lessons" in the row

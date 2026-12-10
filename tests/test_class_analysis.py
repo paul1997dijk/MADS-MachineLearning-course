@@ -3,6 +3,7 @@
 import json
 import math
 import re
+import types
 
 import class_analysis  # ty: ignore[import-not-found]
 import pandas as pd
@@ -785,6 +786,7 @@ def test_a_card_reads_its_final_against_its_parent_with_its_spread():
     assert arrow.spread_pt == pytest.approx(1.0)
     page = class_analysis.build_page(df, 1)
     assert "+1.5 ± 1.0 pt on what it builds on" in page
+    assert "<span class='gain num plus'>+1.5<small> ± 1.0</small></span>" in page
     assert "changed against what it builds on" not in page  # the same config: no chips
     assert f'builds_on = "{b["idea_name"]}"' in page
 
@@ -989,9 +991,84 @@ def test_a_root_idea_is_read_against_the_handed_out_design_the_class_ran():
     page = class_analysis.build_page(class_analysis.runs_frame(runs + own), 1)
     [card] = re.findall(r"<article class='idea'.*?</article>", page, re.DOTALL)
     assert "changed against the handed-out design" in card
-    assert "<span class='tag'>depth 3 → 4</span>" in card
+    # a change is a button that filters the list on what the final holds afterwards
+    assert (
+        "<button type='button' class='tag f' data-f='ch' data-v='depth 4'>depth 3 → 4</button>"
+        in card
+    )
+    assert "data-ch='depth 4'" in card
     assert "kernel size" not in card and "0 →" not in card
     assert "builds on the handed-out baseline" in card
+
+
+def test_a_change_filters_on_what_the_final_holds_after_it():
+    new = {"bottleneck_dim": 64.0, "skip": True, "gate": False, "form": "flat grid"}
+    old = {"bottleneck_dim": 32.0, "gate": True, "form": "a b"}
+    assert class_analysis.changes(new, old) == [
+        ("bottleneck dim 32 → 64", "bottleneck dim 64"),
+        ("form a b → flat grid", "form flat grid"),
+        ("− gate", "− gate"),
+        ("+ skip", "+ skip"),
+    ]
+    assert class_analysis.changes({"bottleneck_dim": 64.0}, {}) == [
+        ("bottleneck dim 64", "bottleneck dim 64")
+    ]
+
+
+def test_the_lineage_counts_the_whole_chain_up_and_every_idea_below():
+    # root ← a ← b ← c, a ← d, and e on both b and d; x builds on a parent not submitted
+    parents = {
+        "root": [], "a": ["root"], "b": ["a"], "c": ["b"], "d": ["a"],
+        "e": ["b", "d"], "x": ["lost"],
+    }  # fmt: skip
+    lines = class_analysis.lineage(parents)
+    assert lines["c"].up == ["b", "a", "root"]
+    assert sorted(lines["e"].up) == ["a", "b", "d", "root"]
+    assert lines["x"].up == ["lost"]
+    assert lines["root"].up == [] and lines["root"].down == ["a"]
+    assert sorted(lines["a"].down) == ["b", "d"]
+    assert sorted(lines["a"].tree) == ["b", "c", "d", "e"]
+    assert lines["c"].tree == [] and lines["c"].down == []
+
+
+def row_of(page, name):
+    """The opening tag of the row of idea `name` on `page`, as a dict of its attrs."""
+    [tag] = re.findall(
+        rf"<article class='idea' id='{class_analysis.card_id(name)}'[^>]*>", page
+    )
+    return dict(re.findall(r"(data-[a-z]+)='([^']*)'", tag))
+
+
+def test_a_row_carries_its_score_gain_and_lineage_to_sort_and_filter_by():
+    # the handed-out idea ← a ← b ← c, and a ← d
+    a = idea_attrs("ann", "a deeper head", [ROOT["idea_name"]])
+    b = idea_attrs("ben", "deeper and wider", [a["idea_name"]])
+    c = idea_attrs("cas", "wider still", [b["idea_name"]])
+    d = idea_attrs("dee", "a gate", [a["idea_name"]])
+    runs = study_runs("ann", "ann-a", a, 0.7, 0.75)
+    runs += study_runs("ben", "ben-b", b, 0.7, 0.80)
+    runs += study_runs("cas", "cas-c", c, 0.7, 0.78)
+    runs += study_runs("dee", "dee-d", d, 0.7, 0.76)
+    runs += [with_idea(r, ROOT) for r in study_runs("t", "t-r", ROOT, 0.6, 0.6)]
+    page = class_analysis.build_page(class_analysis.runs_frame(runs), 1)
+    ra, rb, rc = (row_of(page, x["idea_name"]) for x in (a, b, c))
+    assert float(rb["data-score"]) == pytest.approx(0.80)
+    assert float(rb["data-gain"]) == pytest.approx(5.0)
+    assert float(rc["data-gain"]) == pytest.approx(-2.0)
+    assert ra["data-gain"] == ""  # on the handed-out idea: no number on the link
+    # ↑ counts up to the handed-out idea; ↓ the ideas on it directly and all below
+    assert (ra["data-up"], rb["data-up"], rc["data-up"]) == ("1", "2", "3")
+    assert (ra["data-down"], ra["data-tree"]) == ("2", "3")
+    assert (rb["data-down"], rb["data-tree"]) == ("1", "1")
+    assert (rc["data-down"], rc["data-tree"]) == ("0", "0")
+    assert rc["data-parents"] == b["idea_name"]
+    assert "↓ 2 · 3 in all</button>" in page
+    # the handed-out idea heads the list, so what builds on it is one click away
+    assert (
+        f"<article class='idea handed' id='{class_analysis.card_id(ROOT['idea_name'])}'"
+        in page
+    )
+    assert page.count("<article class='idea'") == 4
 
 
 def test_a_card_says_what_it_builds_on_by_tags_and_student_and_links_there():
@@ -1170,7 +1247,7 @@ def encoder_trials():
 def test_a_choice_moved_is_read_per_encoder_and_the_encoder_per_search():
     people = class_analysis.looks(["a"])
     _, fig = class_analysis.effects_view(
-        encoder_trials(), class_analysis.card_of(1), None, people, {}
+        encoder_trials(), class_analysis.card_of(1), None, people, {}, "score"
     )
     [dots] = [t for t in fig.data if t.meta == "a"]
     rows = list(dots.y)
@@ -1181,6 +1258,100 @@ def test_a_choice_moved_is_read_per_encoder_and_the_encoder_per_search():
     assert skip == pytest.approx([1.0, 5.0])
     hover = " ".join(dots.hovertext)
     assert "encoder dinov2-small" in hover and "encoder dinov2-large" in hover
+
+
+def test_the_effects_and_curves_views_carry_the_run_panel_and_the_cards():
+    people = class_analysis.looks(["a"])
+    trials = encoder_trials().assign(
+        ref=lambda t: [f"r{i}" for i in range(len(t))],
+        n_params=100.0,
+        losses=[([1.0, 0.5], [1.1, 0.9])] * 12,
+    )
+    card = class_analysis.card_of(1)
+    cards = class_analysis.run_cards(trials, card, {}, {}, people)
+    html, fig = class_analysis.effects_view(
+        trials, card, None, people, {}, "score", cards
+    )
+    assert "data-fig='effects' data-runs" in html and "<section class='run'" in html
+    [dots] = [t for t in fig.data if t.meta == "a"]
+    skip = [c for c, y in zip(dots.customdata, dots.y, strict=True) if y == "skip on"]
+    # the best trial on the side that scored higher, so a ref that exists in the page
+    assert all(c[7] in set(trials.ref) for c in skip)
+    assert skip[0][5] == pytest.approx(trials[trials.ref == skip[0][7]].score.iloc[0])
+    html, figs = class_analysis.curves_view(trials, card, "score", cards)
+    assert (
+        "data-fig='curves|n_params' data-runs" in html
+        and "<section class='run'" in html
+    )
+    fig = figs["curves|n_params"]
+    lines = [t for t in fig.data if t.customdata is not None]
+    assert lines and all(len(t.customdata) == len(t.x) for t in lines)
+    assert {t.customdata[0][7] for t in lines} <= set(trials.ref)
+
+
+def curve_trials(share: bool):
+    people = class_analysis.looks(["a"])
+    n = 6
+    trials = (
+        encoder_trials()
+        .iloc[:n]
+        .assign(
+            ref=[f"r{i}" for i in range(n)],
+            n_params=[1e3, 1e3, 4e3, 4e3, 1e6, 1e6],
+            n_train=[2000.0] * 4 + [1000.0] * 2,
+            losses=[([1.0, 0.5], [1.1, 0.9])] * n,
+        )
+    )
+    if share:
+        trials = trials.assign(p_per_class=[16, 100, 100, 500, 2400, 2400])
+    return trials, people
+
+
+def test_curves_regroup_by_data_share_and_parameters_per_image():
+    card = class_analysis.card_of(3)
+    trials, people = curve_trials(share=True)
+    cards = class_analysis.run_cards(trials, card, {}, {}, people)
+    html, figs = class_analysis.curves_view(trials, card, "score", cards)
+    assert list(figs) == ["curves|n_params", "curves|per_class", "curves|per_image"]
+    assert html.count("<button type='button' class='chip' data-fig='curves|") == 3
+    assert (
+        "panels by" in html and "data share" in html and "parameters per image" in html
+    )
+    assert "grouped by data share and by parameters per image" in html
+    assert "id='curves' data-fig='curves|n_params'" in html
+    titles = [a.text for a in figs["curves|per_class"].layout.annotations]
+    assert any("under 100 per class · 1 trials" in t for t in titles)
+    assert any("100 to 1000 · 3 trials" in t for t in titles)
+    assert any("over 1000 · 2 trials" in t for t in titles)
+    titles = [a.text for a in figs["curves|per_image"].layout.annotations]
+    assert any("under 1 param per image · 2 trials" in t for t in titles)
+    assert any("1 to 3 · 2 trials" in t for t in titles)
+    assert any("over 3 · 2 trials" in t for t in titles)
+
+
+def test_curves_without_a_data_share_have_two_groupings_and_none_without_rows():
+    card = class_analysis.card_of(1)
+    trials, _ = curve_trials(share=False)
+    html, figs = class_analysis.curves_view(trials, card, "score", None)
+    assert list(figs) == ["curves|n_params", "curves|per_image"]
+    assert html.count("<button type='button' class='chip' data-fig='curves|") == 2
+    html, figs = class_analysis.curves_view(
+        trials.drop(columns="n_train"), card, "score", None
+    )
+    assert list(figs) == ["curves|n_params"] and "panels by" not in html
+
+
+def test_a_run_card_says_its_parameters_per_image():
+    card = class_analysis.card_of(1)
+    trials, people = curve_trials(share=False)
+    cards = class_analysis.run_cards(trials, card, {}, {}, people)
+    assert "params per image 0.5" in cards["facts"].iloc[0]
+    assert "params per image 1000" in cards["facts"].iloc[-1]
+    small = trials.assign(n_train=1e4)
+    assert (
+        "params per image 0.1"
+        in class_analysis.run_cards(small, card, {}, {}, people)["facts"].iloc[0]
+    )
 
 
 def test_a_login_that_joins_later_shifts_nobody_and_the_grey_is_the_teachers():
@@ -1241,7 +1412,7 @@ def what_is_drawn(page):
     figs = figures(page)
     return {
         "front": all(figs[k]["data"] for k in figs if k.count("|") == 2),
-        "curves": bool(figs["curves"]["data"]),
+        "curves": bool(figs["curves|n_params"]["data"]),
         "grid": any(figs[k]["data"] for k in figs if k.startswith("grid")),
         "contrast": bool(figs["effects"]["data"]),
     }
@@ -1624,6 +1795,10 @@ def test_a_grid_is_named_by_its_axes_and_its_part_of_the_class():
     assert class_analysis.grid_name("depth", "width", "256") == "depth_width_256"
     assert class_analysis.grid_name("input", "width", "all") == "input_width"
     assert (
+        class_analysis.grid_name("depth", "width", "dinov2-small", "all")
+        == "depth_width_dinov2-small"
+    )
+    assert (
         class_analysis.grid_name("encoder", "width", "dinov2-small/14")
         == "encoder_width_dinov2-small-14"
     )
@@ -1680,7 +1855,8 @@ def test_the_heatmaps_show_one_pair_at_a_time_over_every_part_first_then_per_par
     assert figs["grid0-0"].layout.title.text == "depth × width"
     assert figs["grid0-1"].layout.title.text == "depth × width · data share 16"
     assert page.count("id='grid-fig'") == 1
-    assert "data-facet='all' data-key='grid0-0'" in page
+    assert "data-axis='per_class'" in page
+    assert "&quot;all&quot;: {&quot;key&quot;: &quot;grid0-0&quot;" in page
     # a part keeps the rows, columns and size of the grid over every part
     whole, part = figs["grid0-0"].layout, figs["grid0-1"].layout
     assert part.xaxis.ticktext == whole.xaxis.ticktext
@@ -1728,3 +1904,59 @@ def test_a_graph_of_a_run_is_drawn_small_with_a_label_per_block():
     ]
     assert graph["edges"] == [[0, 1], [1, 5]]
     assert class_analysis.graph_of({"signature": "Linear(4->2)"}) is None
+
+
+def test_the_front_under_the_heatmaps_carries_the_card_and_click_of_the_pareto_curve():
+    trials = grid_trials().assign(
+        flops_per_image=lambda t: 1e6 * t.p_width,
+        p_skip=lambda t: t.p_depth > 1,
+        ref=lambda t: [f"run{k}" for k in range(len(t))],
+    )
+    card = class_analysis.LessonCard(
+        title="t", grids=(("depth", "width"),), own="plain"
+    )
+    names = {"a": "Ada"}
+    cards = class_analysis.run_cards(trials, card, names, {}, {})
+    page, figs = class_analysis.grids_view(trials, card, None, "accuracy", cards)
+    # the page hooks the picture's cards and opens a clicked run in the panel under it
+    assert "data-fig='own' data-runs" in page
+    assert "<section class='run'" in page
+    dots = [t for t in figs["own"].data if t.customdata is not None]
+    keys = {d[7] for t in dots for d in t.customdata}
+    assert keys == set(trials.ref)
+    assert "Ada" in {d[0] for t in dots for d in t.customdata}
+
+
+def test_every_axis_never_pooled_over_has_its_own_row_and_the_rows_combine():
+    trials = grid_trials(False)
+    n = len(trials)
+    trials = trials.assign(
+        p_per_class=[16 if k % 2 else 32 for k in range(n)],
+        # one encoder only: its row is there all the same
+        p_encoder=["dinov2-small"] * n,
+    )
+    card = class_analysis.LessonCard(
+        title="t", grids=(("depth", "width"),), never_pooled=("encoder", "per_class")
+    )
+    page, figs = class_analysis.grids_view(trials, card, None, "accuracy")
+    assert "data-axis='encoder'" in page
+    assert "data-axis='per_class'" in page
+    assert (
+        figs["grid0-5"].layout.title.text
+        == "depth × width · encoder dinov2-small · data share 32"
+    )
+    # each part knows how many trials it holds, for the count on its chip
+    assert "&quot;dinov2-small|16&quot;" in page
+    assert f"&quot;n&quot;: {n // 2}" in page
+
+
+def test_the_idea_bars_start_at_the_lower_fence_so_one_low_final_does_not_squeeze_them():
+    scores = [0.575, 0.83, 0.85, 0.86, 0.87, 0.88, 0.89, 0.90]
+    lo, hi = class_analysis.bar_range(scores)
+    assert 0.575 < lo < 0.83 and hi == 0.90
+    assert class_analysis.bar_range([0.8, 0.85, 0.9]) == (0.8, 0.9)
+    assert class_analysis.bar_range([]) == (0.0, 1.0)
+    low = types.SimpleNamespace(final=0.575, final_n=1, final_std=float("nan"))
+    assert "bar cut" in class_analysis.score_cell(low, lo, hi)
+    high = types.SimpleNamespace(final=0.90, final_n=1, final_std=float("nan"))
+    assert "bar cut" not in class_analysis.score_cell(high, lo, hi)

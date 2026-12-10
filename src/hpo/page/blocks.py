@@ -13,6 +13,7 @@ a lesson or a student wants drawn comes in as columns and arguments.
 
 from __future__ import annotations
 
+import math
 from collections.abc import Mapping, Sequence
 from types import SimpleNamespace
 from typing import Any
@@ -48,6 +49,7 @@ from hpo.page.read import (
     cells,
     is_number,
     levels,
+    log_ticks,
     moved,
     pareto,
 )
@@ -89,6 +91,45 @@ def _score_range(scores: pd.Series) -> tuple[float, float]:
     that learned nothing get no room) and the highest."""
     ys = scores.sort_values().to_numpy()
     return float(ys[int(0.03 * (len(ys) - 1))]), float(ys[-1])
+
+
+def _text_of(series: pd.Series | None, index: pd.Index) -> pd.Series:
+    """`series` at `index` as plain text, empty where it has nothing."""
+    if series is None:
+        return pd.Series("", index=index, dtype=object)
+    return series.reindex(index).fillna("").map(plain)
+
+
+def _cards(
+    runs: pd.DataFrame,
+    *,
+    label: pd.Series | None,
+    detail: pd.Series | None,
+    facts: pd.Series | None,
+    key: pd.Series | None,
+    people: Mapping[str, Look] | None,
+    who: str,
+    score: str,
+    cost: str | None,
+) -> dict[Any, list[Any]]:
+    """The card of every run, by its index in `runs`: `[label, detail, facts, colour,
+    symbol, score, cost, key]`, as `front` carries it in a dot's `customdata`. A score or
+    cost the run does not have is NaN."""
+    idx = runs.index
+    faces = people or {}
+    person = runs[who].astype(str) if who in runs else pd.Series("", index=idx, dtype=object)  # fmt: skip
+    keys = key.reindex(idx).fillna("").astype(str) if key is not None else pd.Series("", index=idx)  # fmt: skip
+    scores = pd.to_numeric(runs[score], errors="coerce") if score in runs else pd.Series(np.nan, index=idx)  # fmt: skip
+    costs = pd.to_numeric(runs[cost], errors="coerce") if cost and cost in runs else pd.Series(np.nan, index=idx)  # fmt: skip
+    text, more, lines = (
+        _text_of(label, idx),
+        _text_of(detail, idx),
+        _text_of(facts, idx),
+    )
+    return {
+        i: [t, m, f, faces.get(p, NOBODY).colour, faces.get(p, NOBODY).symbol, float(s), float(c), k]
+        for i, t, m, f, p, s, c, k in zip(idx, text, more, lines, person, scores, costs, keys, strict=True)
+    }  # fmt: skip
 
 
 def front(
@@ -280,13 +321,14 @@ def front(
     pad = 0.05 * (costs.max() - costs.min() or 1)
     x_range = [costs.min() - pad, costs.max() + pad] if len(costs) else None
     notes: list[dict] = []
-    top_px, bottom_px = (
-        LEGEND_PX + 56,
-        50,
-    )  # the legend has a frame of its own above the picture
+    # the legend has a frame of its own above the picture; the cost axis sits under the
+    # picture, above the rows of strips, and nothing stands under those
+    top_px, bottom_px = LEGEND_PX + 56, 14 if rows else 50
     strip_px = 24 * len(rows) + 30 if rows else 0  # a row per person under the picture
-    height += strip_px + LEGEND_PX
-    split = strip_px / (height - top_px - bottom_px) if rows else 0.0
+    axis_px = 56 if rows else 0
+    height += strip_px + axis_px + LEGEND_PX + (bottom_px - 50)
+    inner = height - top_px - bottom_px
+    split = (strip_px + axis_px) / inner if rows else 0.0
     shapes: list[dict] = []
     y0 = lo
     if baseline is not None:
@@ -333,6 +375,7 @@ def front(
         margin={"l": 110 if rows else 70, "r": 16, "t": top_px, "b": bottom_px},
         legend={"orientation": "h", "y": 1.0, "yanchor": "bottom", "x": 0, "font": {"size": 12.5}},
     )  # fmt: skip
+    ticks = log_ticks(10 ** x_range[0], 10 ** x_range[1]) if x_range else []
     fig.update_layout(
         shapes=shapes,
         annotations=notes,
@@ -340,9 +383,9 @@ def front(
         xaxis={
             "type": "log",
             "title": {"text": plain(cost_label)},
-            "exponentformat": "power",
-            "dtick": 1,
-            "anchor": "y2" if rows else "y",
+            "tickvals": ticks,
+            "ticktext": [power_text(t) for t in ticks],
+            "anchor": "y",
             "range": x_range,
         },
         yaxis={
@@ -354,7 +397,7 @@ def front(
     if rows:
         fig.update_layout(
             yaxis2={
-                "domain": [0, split - 0.06],
+                "domain": [0, strip_px / inner],
                 "tickvals": list(range(len(rows))),
                 "ticktext": [plain(_name(names, w)) for w in rows],
                 "range": [len(rows) - 0.5, -0.5],
@@ -377,12 +420,27 @@ def curves(
     losses: str = "losses",
     noun: str = "runs",
     height: int = 460,
+    score: str = "score",
+    cost: str | None = None,
+    label: pd.Series | None = None,
+    detail: pd.Series | None = None,
+    facts: pd.Series | None = None,
+    key: pd.Series | None = None,
+    people: Mapping[str, Look] | None = None,
+    who: str = "student",
 ) -> go.Figure:
     """The loss of every run after every epoch, a line per run, test in one hue and train in
     another, one panel per group of `groups` (from, up to, its name) of the runs' `size`, with the
     number of runs in its title (counted as `noun`). `losses` holds a run's (train, test)
     loss per epoch. The loss axis ends just above what all but a few points reach, so a
-    run that blew up does not flatten the others."""
+    run that blew up does not flatten the others.
+
+    With a `key`, every point of a run's two lines carries the run's card in its
+    `customdata`, as `front` does for a dot: `[label, detail, facts, colour, symbol, score,
+    cost, key]`, `score` and `cost` the run's columns of those names (`cost` None: no
+    cost), colour and symbol those of its `who` in `people`; its `hovertext` holds the
+    same as plain text. A page can then show the card on hover and open the whole run on
+    a click."""
     _needs("curves", runs, losses, size)
     has = runs[runs[losses].map(lambda v: isinstance(v, list | tuple) and len(v) == 2)]
     if has.empty or not groups:
@@ -394,6 +452,12 @@ def curves(
         subplot_titles=[plain(f"{w} · {len(p)} {noun}") for (_, _, w), p in zip(groups, parts, strict=True)],
     )  # fmt: skip
     seen: list[float] = []
+    cards = None
+    if key is not None:
+        cards = _cards(
+            has, label=label, detail=detail, facts=facts, key=key,
+            people=people, who=who, score=score, cost=cost,
+        )  # fmt: skip
     for k, part in enumerate(parts):
         ref = "" if k == 0 else str(k + 1)
         if part.empty:
@@ -404,13 +468,18 @@ def curves(
             continue
         for at, name, hue in ((0, "train loss", HUES[1]), (1, "test loss", HUES[0])):
             # a trace per run, so that lines lying over each other show as a darker band
-            for n, pair in enumerate(part[losses]):
+            for i, pair in part[losses].items():
                 values = [float(v) for v in pair[at]]
                 seen += values
+                card = {} if cards is None else {
+                    "customdata": [cards[i]] * len(values), "hoverinfo": "text",
+                    "hovertext": "<br>".join(p for p in cards[i][:2] if p),
+                }  # fmt: skip
                 fig.add_scatter(
                     x=list(range(1, len(values) + 1)), y=values, mode="lines", name=name, legendgroup=name,
                     showlegend=False, line={"color": hue, "width": 1}, opacity=0.22,
-                    row=1, col=k + 1, hovertemplate=f"epoch %{{x}}: {name} %{{y:.3f}}<extra></extra>",
+                    row=1, col=k + 1,
+                    **(card or {"hovertemplate": f"epoch %{{x}}: {name} %{{y:.3f}}<extra></extra>"}),
                 )  # fmt: skip
         fig.update_xaxes(title_text="epoch", row=1, col=k + 1)
     for name, hue in (("train loss", HUES[1]), ("test loss", HUES[0])):
@@ -422,7 +491,9 @@ def curves(
     top = float(np.quantile(seen, 0.99)) if seen else 1.0
     fig.update_yaxes(range=[0, 1.05 * top])
     fig.update_yaxes(title_text="loss", row=1, col=1)
-    fig.update_layout(
+    style(fig, height, title, margin={"l": 64, "r": 16, "t": 96, "b": 50})
+    # the key above the titles of the panels, clear of the first one
+    return fig.update_layout(
         legend={
             "orientation": "h",
             "y": 1.13,
@@ -431,7 +502,17 @@ def curves(
             "xanchor": "right",
         }
     )
-    return style(fig, height, title, margin={"l": 64, "r": 16, "t": 96, "b": 50})
+
+
+def power_text(value: float) -> str:
+    """A tick of a log axis as a power of ten: `10⁴`, `3·10⁴`."""
+    e = math.floor(math.log10(value) + 1e-9)
+    m = round(value / 10**e)
+    ten = "10" + str(e).translate(str.maketrans("-0123456789", "⁻⁰¹²³⁴⁵⁶⁷⁸⁹"))
+    return ten if m == 1 else f"{m}·{ten}"
+
+
+SCALE_PX = 96  # the width the colour scale beside a grid takes
 
 
 def grid(
@@ -449,6 +530,7 @@ def grid(
     scale: float = 100,
     least: int = LEAST,
     around: tuple[float, float] | None = None,
+    span: tuple[float, float] | None = None,
     min_width: int = 0,
 ) -> go.Figure:
     """Two axes crossed: a cell per level of `rows` and of `cols` (columns of levels, in
@@ -458,8 +540,11 @@ def grid(
     coloured by it on a scale from blue through pale to red, centred on `around` (the
     midpoint and how far the scale reaches either way, in the cells' unit; by default the
     median of this grid's cells and the farthest cell); the best cell of `least` runs or more has an
-    black frame. A cell nobody tried is hatched. The picture is at least `min_width` wide,
-    so grids of one pair can share one size."""
+    black frame. A cell nobody tried is hatched. Beside the grid stands its colour scale
+    over `span` (the lowest and highest cell of the lesson; by default the reach of the
+    colours), with a black bar along it from this grid's lowest cell to its highest, so a part of
+    the class on the lesson's scale shows where its own cells lie. The picture is at least
+    `min_width` wide, so grids of one pair can share one size."""
     _needs("grid", runs, score, rows, cols, who)
     ys, xs = list(order[rows]), list(order[cols])
     if not ys or not xs:
@@ -528,17 +613,41 @@ def grid(
             type="rect", x0=c - 0.47, x1=c + 0.47, y0=r - 0.47, y1=r + 0.47,
             line={"color": INK, "width": 3},
         )  # fmt: skip
+    # wide enough for its title, which names the part of the class on a grid of one column
+    width = max(150 + 116 * len(xs), 24 + TITLE_EM * len(title), min_width) + SCALE_PX
     style(
-        fig, 110 + 62 * len(ys), title,
-        # wide enough for its title, which names the part of the class on a grid of one column
-        width=max(150 + 116 * len(xs), 24 + TITLE_EM * len(title), min_width),
+        fig, 110 + 62 * len(ys), title, width=width,
         margin={"l": 100, "r": 10, "t": 56, "b": 54},
     )  # fmt: skip
-    fig.update_xaxes(
+    # the colour scale: a strip from the bottom of the scale to its top, the bar of this
+    # grid's cells to its left, the numbers to its right
+    inner = width - 110
+    bottom, top = span if span is not None else (mid - reach, mid + reach)
+    steps = np.linspace(bottom, top, 65)
+    fig.add_heatmap(
+        z=[[v] for v in steps], x=[0], y=steps, xaxis="x2", yaxis="y2", showscale=False,
+        zmin=mid - reach, zmax=mid + reach, colorscale=COLD_HOT, hoverinfo="skip",
+    )  # fmt: skip
+    if len(read):
+        fig.add_scatter(
+            x=[-1.1, -1.1], y=[lo, hi], xaxis="x2", yaxis="y2", mode="lines+markers",
+            line={"color": INK, "width": 3}, marker={"symbol": "line-ew", "size": 9, "line": {"width": 2.5, "color": INK}},
+            showlegend=False, hovertext=[f"lowest cell {number(lo)}", f"highest cell {number(hi)}"], hoverinfo="text",
+        )  # fmt: skip
+    fig.update_layout(
+        xaxis={"domain": [0, 1 - SCALE_PX / inner]},
+        xaxis2={"domain": [1 - 76 / inner, 1 - 42 / inner], "range": [-1.6, 0.5], "visible": False, "fixedrange": True},
+        yaxis2={
+            "anchor": "x2", "side": "right", "range": [bottom, top], "showgrid": False,
+            "zeroline": False, "ticks": "outside", "ticklen": 3, "fixedrange": True, "nticks": 6,
+            "tickformat": "+.0f" if baseline is not None else ".2f", "tickfont": {"size": 11},
+        },
+    )  # fmt: skip
+    fig.layout.xaxis.update(
         tickvals=list(range(len(xs))), ticktext=[plain(x) for x in xs], range=[-0.5, len(xs) - 0.5],
         title_text=plain(col_label), showgrid=False, showline=False, ticks="", fixedrange=True,
     )  # fmt: skip
-    fig.update_yaxes(
+    fig.layout.yaxis.update(
         tickvals=list(range(len(ys))), ticktext=[plain(y) for y in ys], range=[-0.5, len(ys) - 0.5],
         title_text=plain(row_label), showgrid=False, showline=False, ticks="", fixedrange=True,
     )  # fmt: skip
@@ -560,6 +669,8 @@ def contrast(
     band: float | None = None,
     scale: float = 100,
     unit: str = "pt",
+    detail: pd.Series | None = None,
+    key: pd.Series | None = None,
 ) -> go.Figure:
     """What switching one choice moved: a row per axis of `axes` (per level switched to,
     for a choice), a dot per search that tried it both ways (`moved`) at the difference
@@ -568,7 +679,17 @@ def contrast(
     axis but the encoder itself). A dot has the colour and marker of who ran the search
     (`looks`); a search of `distinct` is a black diamond named as it says. A dot of
     fewer than `LEAST` runs at one of its two levels is open. `band`, in `unit`, is a
-    band around zero: how far one run moves when run again."""
+    band around zero: how far one run moves when run again.
+
+    With `detail` (the idea of each run) or `key` (the key of each run), every dot carries
+    a card in its `customdata`, `[label, detail, facts, colour, symbol, score, cost, key]`
+    as `front` does: `label` who ran the search, `detail` the idea of the run shown,
+    `facts` what was switched and how far the median moved, colour and symbol those of the
+    dot, `score` the score of the run shown and `cost` NaN. The run shown is the best
+    scoring run of that search with a `key`, on the side of the switch whose median is
+    higher (the level switched to when they are level); `key` is empty and `score` NaN
+    for a dot without such a run, so a page can open the run on a click only where there
+    is one."""
     column = {a: (searches or {}).get(a, search) for a in axes}
     _needs("contrast", runs, score, *column.values())
     found = [m for a in axes if not (m := moved(runs, a, column[a], score)).empty]
@@ -589,30 +710,48 @@ def contrast(
     order = list(dict.fromkeys(table.row))
     distinct = distinct or {}
     fig = go.Figure()
+    carded = detail is not None or key is not None
+    named = {a: levels(runs[f"p_{a}"])[0] for a in axes if f"p_{a}" in runs}
+    keys = key.reindex(runs.index).fillna("").astype(str) if key is not None else pd.Series("", index=runs.index)  # fmt: skip
+    scores = pd.to_numeric(runs[score], errors="coerce")
+    text = _text_of(detail, runs.index)
     groups = [("search", s) for s in distinct if s in set(table.search)]
     people = list(dict.fromkeys(table[~table.search.isin(list(distinct))].who))
     groups += [("who", p) for p in [p for p in (looks or {}) if p in people] + sorted(p for p in people if p not in (looks or {}))]  # fmt: skip
     legend: set[str] = (
         set()
     )  # a name stands once in the legend, however many searches it has
-    for kind, key in groups:
-        mine = table[table.search == key] if kind == "search" else table[(table.who == key) & ~table.search.isin(list(distinct))]  # fmt: skip
+    for kind, which in groups:
+        mine = table[table.search == which] if kind == "search" else table[(table.who == which) & ~table.search.isin(list(distinct))]  # fmt: skip
         if kind == "search":
-            look, name, size = Look(INK, "diamond"), distinct[key], 15
+            look, name, size = Look(INK, "diamond"), distinct[which], 15
         else:
-            look, name, size = (looks or {}).get(key, NOBODY), _name(names, key), 12
+            look, name, size = (looks or {}).get(which, NOBODY), _name(names, which), 12
         base = look.symbol.removesuffix("-open")
         thin = base in ("x", "cross")
         symbols = [base if e else (f"{base}-thin-open" if thin else f"{base}-open") for e in mine.enough]  # fmt: skip
+        shown: dict[str, Any] = {}
+        if carded:
+            cards = []
+            for sym, d in zip(symbols, _records(mine), strict=True):
+                pool = (runs[column[d.axis]].astype(str) == d.search) & (named[d.axis] == (d.to if d.moved >= 0 else d.start)) & scores.notna() & (keys != "")  # fmt: skip
+                best = scores[pool].idxmax() if pool.any() else None
+                facts = f"{d.axis} {str(d.start).replace(' ', chr(160))}→{str(d.to).replace(' ', chr(160))} · moved {scale * d.moved:+.1f}{unit}"  # fmt: skip
+                cards.append([
+                    plain(name), text[best] if best is not None else "", plain(facts), look.colour, sym,
+                    float(scores[best]) if best is not None else float("nan"), float("nan"),
+                    keys[best] if best is not None else "",
+                ])  # fmt: skip
+            shown = {"customdata": cards}
         fig.add_scatter(
-            x=scale * mine.moved, y=mine.row, mode="markers", name=plain(name), meta=key,
+            x=scale * mine.moved, y=mine.row, mode="markers", name=plain(name), meta=which,
             legendgroup=name, showlegend=name not in legend,
             marker={"size": size, "symbol": symbols, "color": look.colour, "line": {"width": 1.6, "color": look.colour}},
             hovertext=[
                 plain(f"{name} · {s}<br>{a} {f} → {t}: {scale * m:+.1f} {unit}")
                 for s, a, f, t, m in zip(mine.search, mine.axis, mine.start, mine.to, mine.moved, strict=True)
             ],
-            hoverinfo="text",
+            hoverinfo="text", **shown,
         )  # fmt: skip
         legend.add(name)
     if band:
