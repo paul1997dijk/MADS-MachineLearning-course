@@ -33,20 +33,21 @@ from hpo.search import Choice, Config, Float, Int, Space  # noqa: F401  (Float: 
 
 # What is your study called? Your first name, a dash, and what it studies, in lowercase
 # letters, digits and dashes: "sam-attention-on-few-opinions".
-STUDY = "paul-1-kernel-grid-search"
+STUDY = "paul-2-more-chunks-conv-stride-1"
 
 # What does your study investigate, in a few words of your own? `builds_on` names the
 # idea yours starts from: the exercise as handed out (below), or an idea of the class by
 # its name as `make dashboard LESSON=4` shows it: builds_on="blissful-bee-18".
 IDEA = Idea.of(
-    "searching for kernel size and shape to look whether this helps the model",
-    builds_on=Idea.handed_out(4).name,
+    "following the finding that stride 1 conv has a small benefit, I'm hoping that "
+    "more chunks of data leads to an increase",
+    builds_on="smiley-gibbon-76",
 )
 
 # What do you expect? One line, written before you run. A guess is enough, and so is
 # "I do not know yet, I want to see it". It is stored with the study and never checked:
 # it is there so the result can surprise you.
-EXPECTS = "I expect that it might help slightly but not great"
+EXPECTS = "expecting more data to lead to higher macro_f1"
 
 # Which metric does the search maximise? "macro_f1", the mean F1 over the 13 issue
 # areas, so a small area counts as much as a large one; or "accuracy". Every run logs
@@ -65,12 +66,12 @@ SPACE = Space(
     {
         "dataset": "scotus",
         "share": 1.0,
-        "max_chunks": 64,
+        "max_chunks": Choice([64, 128, 234]),
         "width": 64,
         "heads": 4,
         "conv": True,
         "conv_kernel": Choice([3, 5, 7]),
-        "conv_stride": Choice([1, 2]),
+        "conv_stride": 1,
         "conv_depth": Choice([1, 3, 5]),
         "attention": True,
         "aggregate": "mean",
@@ -83,7 +84,7 @@ SPACE = Space(
 )
 
 # How many minutes do you give this study, on this machine?
-MINUTES = 90
+MINUTES = 60
 
 
 class Grid(optuna.samplers.BaseSampler):
@@ -112,8 +113,12 @@ class Grid(optuna.samplers.BaseSampler):
         return combo[self.names.index(param_name)]
 
 
-# The grid of the search: kernel x stride x depth, 18 combinations.
-GRID = {"conv_kernel": [3, 5, 7], "conv_stride": [1, 2], "conv_depth": [1, 3, 5]}
+# The grid of the search: kernel x depth x chunks read, 27 combinations.
+GRID = {
+    "conv_kernel": [3, 5, 7],
+    "conv_depth": [1, 3, 5],
+    "max_chunks": [64, 128, 234],
+}
 
 logger.remove()
 logger.add(sys.stderr, level="WARNING")
