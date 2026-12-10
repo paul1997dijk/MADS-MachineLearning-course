@@ -23,7 +23,7 @@ from pathlib import Path
 import designs  # ty: ignore[import-not-found]  (a script's own folder is on sys.path)
 import optuna
 from designs import DESIGN  # ty: ignore[import-not-found]
-from harness import EPOCHS, HARNESS  # ty: ignore[import-not-found]
+from harness import HARNESS  # ty: ignore[import-not-found]
 from loguru import logger
 from torch import nn
 
@@ -79,7 +79,7 @@ SPACE = Space(
         "dense": False,
         "dropout": 0.0,
         "lr": 1e-3,
-        "epochs": EPOCHS,
+        "epochs": 8,  # at most 8: the val loss was lowest at epoch 6-9 in study 1
     }
 )
 
