@@ -223,6 +223,10 @@ def config_of(
             config[name] = True if switch is None else switch[name]
         elif name in s.best:
             config[name] = s.best[name]
+        elif axis.choices and ("depth" in name or "blocks" in name):
+            # before any run, a searched depth is drawn at its deepest, so the
+            # repeated block shows in its frame
+            config[name] = typed(max(axis.choices, key=lambda c: float(c)))
         else:
             config[name] = typed(axis.choices[0] if axis.choices else axis.low)
     return config

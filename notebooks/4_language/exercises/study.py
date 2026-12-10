@@ -15,13 +15,15 @@ The study itself is `hpo.exercise.Exercise`, the same in every lesson; `harness.
 what lesson 4 gives it.
 """
 
+import itertools
+import random
 import sys
 from pathlib import Path
 
 import designs  # ty: ignore[import-not-found]  (a script's own folder is on sys.path)
 import optuna
 from designs import DESIGN  # ty: ignore[import-not-found]
-from harness import CHUNKS_ALL, EPOCHS, HARNESS  # ty: ignore[import-not-found]
+from harness import EPOCHS, HARNESS  # ty: ignore[import-not-found]
 from loguru import logger
 from torch import nn
 
@@ -31,17 +33,20 @@ from hpo.search import Choice, Config, Float, Int, Space  # noqa: F401  (Float: 
 
 # What is your study called? Your first name, a dash, and what it studies, in lowercase
 # letters, digits and dashes: "sam-attention-on-few-opinions".
-STUDY = "name-your-study"
+STUDY = "paul-1-kernel-grid-search"
 
 # What does your study investigate, in a few words of your own? `builds_on` names the
 # idea yours starts from: the exercise as handed out (below), or an idea of the class by
 # its name as `make dashboard LESSON=4` shows it: builds_on="blissful-bee-18".
-IDEA = Idea.of("say what your study investigates", builds_on=Idea.handed_out(4).name)
+IDEA = Idea.of(
+    "searching for kernel size and shape to look whether this helps the model",
+    builds_on=Idea.handed_out(4).name,
+)
 
 # What do you expect? One line, written before you run. A guess is enough, and so is
 # "I do not know yet, I want to see it". It is stored with the study and never checked:
 # it is there so the result can surprise you.
-EXPECTS = "say what you expect, and why"
+EXPECTS = "I expect that it might help slightly but not great"
 
 # Which metric does the search maximise? "macro_f1", the mean F1 over the 13 issue
 # areas, so a small area counts as much as a large one; or "accuracy". Every run logs
@@ -60,12 +65,16 @@ SPACE = Space(
     {
         "dataset": "scotus",
         "share": 1.0,
-        "max_chunks": Int(1, CHUNKS_ALL, log=True),
+        "max_chunks": 64,
         "width": 64,
         "heads": 4,
-        "attention": Choice([False, True]),
-        "aggregate": Choice(["mean", "weighted"]),
-        "regex": Choice([False, True]),
+        "conv": True,
+        "conv_kernel": Choice([3, 5, 7]),
+        "conv_stride": Choice([1, 2]),
+        "conv_depth": Choice([1, 3, 5]),
+        "attention": True,
+        "aggregate": "mean",
+        "regex": False,
         "dense": False,
         "dropout": 0.0,
         "lr": 1e-3,
@@ -74,7 +83,37 @@ SPACE = Space(
 )
 
 # How many minutes do you give this study, on this machine?
-MINUTES = 10
+MINUTES = 90
+
+
+class Grid(optuna.samplers.BaseSampler):
+    """Every combination of `grid` in turn, in a shuffled order, then all of them again,
+    so each gets as many trials as the minutes allow. Optuna's own GridSampler stops
+    the study after one round."""
+
+    def __init__(self, grid: dict[str, list]) -> None:
+        self.names = list(grid)
+        self.combos = list(itertools.product(*grid.values()))
+        random.Random(0).shuffle(self.combos)
+        self.other = optuna.samplers.RandomSampler()
+
+    def infer_relative_search_space(self, study, trial):
+        return {}
+
+    def sample_relative(self, study, trial, search_space):
+        return {}
+
+    def sample_independent(self, study, trial, param_name, param_distribution):
+        if param_name not in self.names:
+            return self.other.sample_independent(
+                study, trial, param_name, param_distribution
+            )
+        combo = self.combos[trial.number % len(self.combos)]
+        return combo[self.names.index(param_name)]
+
+
+# The grid of the search: kernel x stride x depth, 18 combinations.
+GRID = {"conv_kernel": [3, 5, 7], "conv_stride": [1, 2], "conv_depth": [1, 3, 5]}
 
 logger.remove()
 logger.add(sys.stderr, level="WARNING")
@@ -97,7 +136,13 @@ def main() -> None:
     # No pruner: every run stops by itself once its validation macro F1 settles
     # (harness.py).
     exercise = Exercise(
-        HARNESS, questions, SPACE, DESIGN, make_model, Path(designs.__file__).resolve()
+        HARNESS,
+        questions,
+        SPACE,
+        DESIGN,
+        make_model,
+        Path(designs.__file__).resolve(),
+        sampler=Grid(GRID),
     )
     exercise.run()
 

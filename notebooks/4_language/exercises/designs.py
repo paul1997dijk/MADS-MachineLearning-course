@@ -18,6 +18,12 @@ The config a trial draws picks the subgraph that is built. `option` and `Design`
 The choices of this design:
 
 - `width`: the numbers per chunk after the projection (4.3: 64);
+- `conv`: `conv_depth` blocks of Conv1D -> GELU -> Conv1D along the chunks, between the
+  projection and the attention, each with a skip around it: `x + block(x)`. A block's
+  first conv keeps the number of chunks, its second has stride `conv_stride`: 1 keeps
+  it, 2 halves it, and then the skip is a 1 x 1 conv with stride 2 and the mask shrinks
+  with the chunks. Every conv reads `conv_kernel` neighbouring chunks; padding chunks
+  are set to zero before every conv, so they add nothing to a window;
 - `attention`: attention over the chunks of an opinion before the aggregation, with
   `heads` heads (4.3's attention head; vectormesh's `Attention` drops 10% of the
   attention weights while it trains). It adds no position vectors, so it does not see
@@ -55,7 +61,7 @@ To design your own:
 """
 
 from dataclasses import dataclass
-from typing import Literal
+from typing import Literal, cast
 
 import torch
 from beartype import beartype
@@ -64,6 +70,7 @@ from torch import Tensor, nn
 from vectormesh.components import (
     Attention,
     AttentionAggregator,
+    Conv1D,
     Dense,
     MaskedMeanAggregator,
     Projection,
@@ -81,6 +88,10 @@ class Config:
     heads: int = 4  # heads of the attention over chunks; `width` must divide by it
     aggregate: Literal["mean", "weighted"] = "mean"
     dropout: float = 0.0  # in the hidden layer of `dense`
+    conv_kernel: int = 3  # neighbouring chunks one conv reads; odd
+    conv_stride: int = 1  # of the second conv of a block: 1 or 2
+    conv_depth: int = 1  # blocks of Conv1D -> GELU -> Conv1D, each with a skip
+    conv: bool = False
     attention: bool = False
     regex: bool = False
     dense: bool = False
@@ -93,6 +104,9 @@ class Opinion(nn.Module):
 
     mixing: Attention
     hidden_layer: Dense
+    first_convs: nn.ModuleList
+    second_convs: nn.ModuleList
+    skip_convs: nn.ModuleList
 
     def __init__(
         self, config: Config, dim: int, n_patterns: int, n_classes: int
@@ -113,6 +127,27 @@ class Opinion(nn.Module):
         self.dim, self.n_patterns, self.n_classes = dim, n_patterns, n_classes
         self.width = config.width
         self.projection = Projection(dim, config.width)
+        if config.conv:
+            if config.conv_kernel % 2 == 0 or config.conv_stride not in (1, 2):
+                raise ValueError(
+                    f"Opinion: conv_kernel {config.conv_kernel} must be odd (a middle "
+                    f"chunk) and conv_stride {config.conv_stride} 1 or 2"
+                )
+            k, w, s = config.conv_kernel, config.width, config.conv_stride
+            # a block: Conv1D (stride 1) -> GELU -> Conv1D (stride `conv_stride`)
+            self.first_convs = nn.ModuleList(
+                Conv1D(w, w, k, padding=k // 2) for _ in range(config.conv_depth)
+            )
+            self.second_convs = nn.ModuleList(
+                Conv1D(w, w, k, stride=s, padding=k // 2)
+                for _ in range(config.conv_depth)
+            )
+            if s > 1:
+                # the skip takes the block's input to the shape of its output
+                self.skip_convs = nn.ModuleList(
+                    Conv1D(w, w, 1, stride=s) for _ in range(config.conv_depth)
+                )
+            self.gelu = nn.GELU()
         # an optional stage's layers exist only in the subgraph that uses them, so
         # n_params counts what the trial trained
         if config.attention:
@@ -136,6 +171,53 @@ class Opinion(nn.Module):
         self, chunks: Float[Tensor, "batch chunks {self.dim}"]
     ) -> Float[Tensor, "batch chunks {self.width}"]:
         return self.projection(chunks)
+
+    @option("conv")
+    @jaxtyped(typechecker=beartype)
+    def convolve(
+        self,
+        chunks: Float[Tensor, "batch chunks {self.width}"],
+        mask: Bool[Tensor, "batch chunks"],
+    ) -> tuple[Float[Tensor, "batch fewer {self.width}"], Bool[Tensor, "batch fewer"]]:
+        """`conv_depth` blocks, each Conv1D -> GELU -> Conv1D plus a skip"""
+        for i in range(self.config.conv_depth):
+            chunks = chunks * mask.unsqueeze(-1)  # padding reads as zero
+            block = self.conv1(chunks, i)
+            block = self.activate(block)
+            block = self.conv2(block * mask.unsqueeze(-1), i)
+            skip = self.conv_skip(chunks, i)
+            block = block + skip
+            chunks = block
+            mask = cast(Conv1D, self.second_convs[i]).output_mask(mask)
+        return chunks, mask
+
+    @jaxtyped(typechecker=beartype)
+    def conv1(
+        self, chunks: Float[Tensor, "batch chunks {self.width}"], i: int
+    ) -> Float[Tensor, "batch chunks {self.width}"]:
+        """Conv1D, stride 1: keeps the number of chunks"""
+        return self.first_convs[i](chunks)
+
+    @jaxtyped(typechecker=beartype)
+    def activate(
+        self, chunks: Float[Tensor, "batch chunks {self.width}"]
+    ) -> Float[Tensor, "batch chunks {self.width}"]:
+        """GELU"""
+        return self.gelu(chunks)
+
+    @jaxtyped(typechecker=beartype)
+    def conv2(
+        self, chunks: Float[Tensor, "batch chunks {self.width}"], i: int
+    ) -> Float[Tensor, "batch fewer {self.width}"]:
+        """Conv1D, stride `conv_stride`: 2 halves the number of chunks"""
+        return self.second_convs[i](chunks)
+
+    @jaxtyped(typechecker=beartype)
+    def conv_skip(
+        self, chunks: Float[Tensor, "batch chunks {self.width}"], i: int
+    ) -> Float[Tensor, "batch fewer {self.width}"]:
+        """Skip: the block's input itself, or a 1 x 1 conv with stride 2"""
+        return self.skip_convs[i](chunks) if self.config.conv_stride > 1 else chunks
 
     @option("attention")
     @jaxtyped(typechecker=beartype)
@@ -189,10 +271,12 @@ class Opinion(nn.Module):
         self, streams: tuple[Padded, Padded]
     ) -> Float[Tensor, "batch {self.n_classes}"]:
         embed, regex = streams
-        chunks = self.project(embed.values)
+        chunks, mask = self.project(embed.values), embed.mask
+        if self.config.conv:
+            chunks, mask = self.convolve(chunks, mask)
         if self.config.attention:
-            chunks = self.attend(chunks, embed.mask)
-        features = self.aggregate(chunks, embed.mask)
+            chunks = self.attend(chunks, mask)
+        features = self.aggregate(chunks, mask)
         if self.config.regex:
             features = self.fuse(features, self.patterns(regex.values, regex.mask))
         if self.config.dense:
@@ -213,3 +297,15 @@ if __name__ == "__main__":
         Padded(torch.randn(2, 5, 58), mask),
     )
     DESIGN.show(streams, dim=1024, n_patterns=58, n_classes=13)
+
+    # the deepest corner of the grid: 5 blocks with stride 2 and kernel 7, on 64 chunks
+    deep = Config(conv=True, conv_depth=5, conv_stride=2, conv_kernel=7, attention=True)
+    mask64 = torch.tensor([[True] * 64, [True] * 20 + [False] * 44])
+    long = (
+        Padded(torch.randn(2, 64, 1024), mask64),
+        Padded(torch.randn(2, 64, 58), mask64),
+    )
+    model = DESIGN.build(deep, dim=1024, n_patterns=58, n_classes=13)
+    print("conv_depth=5 conv_stride=2 conv_kernel=7 attention, 64 chunks")
+    for step in DESIGN.trace(model, long):
+        print(f"  {step.stage:<12} {step.shape}")
