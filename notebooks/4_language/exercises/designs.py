@@ -37,6 +37,8 @@ The choices of this design:
   numbers, the same for every opinion, and the chunks as keys and values;
 - `regex`: the legal patterns as a second stream, their masked mean concatenated beside
   the opinion's vector (4.5);
+- `chunk_dropout`: right after the projection, while training, a share of the numbers of
+  every chunk set to zero (and the rest scaled up), against overfitting; 0 leaves it out;
 - `dense`: a hidden layer of `width` numbers with GELU and `dropout` before the
   classifier; without it the model is linear after the projection, up to the attention.
 - `moe`: after that hidden layer, or in its place, a mixture of `n_experts` experts behind a
@@ -93,6 +95,7 @@ class Config:
     heads: int = 4  # heads of the attention over chunks; `width` must divide by it
     aggregate: Literal["mean", "weighted"] = "mean"
     dropout: float = 0.0  # in the hidden layer of `dense`
+    chunk_dropout: float = 0.0  # on every chunk vector, right after the projection
     conv_kernel: int = 3  # neighbouring chunks one conv reads; odd
     conv_stride: int = 1  # of the second conv of a block: 1 or 2
     conv_depth: int = 1  # blocks of Conv1D -> GELU -> Conv1D, each with a skip
@@ -136,6 +139,7 @@ class Opinion(nn.Module):
         self.dim, self.n_patterns, self.n_classes = dim, n_patterns, n_classes
         self.width = config.width
         self.projection = Projection(dim, config.width)
+        self.chunk_drop = nn.Dropout(config.chunk_dropout)
         if config.conv:
             if config.conv_kernel % 2 == 0 or config.conv_stride not in (1, 2):
                 raise ValueError(
@@ -199,6 +203,13 @@ class Opinion(nn.Module):
         self, chunks: Float[Tensor, "batch chunks {self.dim}"]
     ) -> Float[Tensor, "batch chunks {self.width}"]:
         return self.projection(chunks)
+
+    @jaxtyped(typechecker=beartype)
+    def drop(
+        self, chunks: Float[Tensor, "batch chunks {self.width}"]
+    ) -> Float[Tensor, "batch chunks {self.width}"]:
+        """Dropout: zeroes a `chunk_dropout` share of every chunk's numbers in training"""
+        return self.chunk_drop(chunks)
 
     @option("conv")
     @jaxtyped(typechecker=beartype)
@@ -308,6 +319,7 @@ class Opinion(nn.Module):
     ) -> Float[Tensor, "batch {self.n_classes}"]:
         embed, regex = streams
         chunks, mask = self.project(embed.values), embed.mask
+        chunks = self.drop(chunks)
         if self.config.conv:
             chunks, mask = self.convolve(chunks, mask)
         if self.config.attention:

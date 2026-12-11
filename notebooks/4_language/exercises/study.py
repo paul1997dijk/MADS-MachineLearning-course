@@ -33,20 +33,20 @@ from hpo.search import Choice, Config, Float, Int, Space  # noqa: F401  (Float: 
 
 # What is your study called? Your first name, a dash, and what it studies, in lowercase
 # letters, digits and dashes: "sam-attention-on-few-opinions".
-STUDY = "paul-4-mixed-experts-search"
+STUDY = "paul-5-share-dropout-search"
 
 # What does your study investigate, in a few words of your own? `builds_on` names the
 # idea yours starts from: the exercise as handed out (below), or an idea of the class by
 # its name as `make dashboard LESSON=4` shows it: builds_on="blissful-bee-18".
 IDEA = Idea.of(
-    "search for the amount of experts and the width of the experts on the weighted model",
-    builds_on="silky-penguin-53",
+    "looking whether data is the limit",
+    builds_on="pearlescent-pelican-88",
 )
 
 # What do you expect? One line, written before you run. A guess is enough, and so is
 # "I do not know yet, I want to see it". It is stored with the study and never checked:
 # it is there so the result can surprise you.
-EXPECTS = "I'm expecting that a mixture of experts could help with improving the model"
+EXPECTS = "expecting this to be somewhat the case"
 
 # Which metric does the search maximise? "macro_f1", the mean F1 over the 13 issue
 # areas, so a small area counts as much as a large one; or "accuracy". Every run logs
@@ -64,7 +64,7 @@ OBJECTIVE = "macro_f1"
 SPACE = Space(
     {
         "dataset": "scotus",
-        "share": 1.0,
+        "share": Choice([0.05, 0.1, 0.25, 0.5, 1.0]),
         "max_chunks": 234,
         "width": 64,
         "heads": 4,
@@ -72,14 +72,15 @@ SPACE = Space(
         "conv_kernel": 3,
         "conv_stride": 1,
         "conv_depth": 1,
-        "moe": True,
-        "n_experts": Choice([2, 4, 8]),
-        "expert_width": Choice([16, 32, 64]),
+        "moe": False,  # study 4: the mixture of experts added nothing
+        "n_experts": 4,
+        "expert_width": 32,
         "attention": False,
         "aggregate": "weighted",
         "regex": False,
         "dense": False,
-        "dropout": 0.0,
+        "dropout": 0.0,  # of `dense`, which is off
+        "chunk_dropout": Choice([0.0, 0.1, 0.3, 0.5]),
         "lr": 1e-3,
         "epochs": EPOCHS,  # until patience stops a run, as the baseline
     }
@@ -115,8 +116,9 @@ class Grid(optuna.samplers.BaseSampler):
         return combo[self.names.index(param_name)]
 
 
-# The grid of the search: experts x expert width, 9 combinations.
-GRID = {"n_experts": [2, 4, 8], "expert_width": [16, 32, 64]}
+# The grid of the search: the share of the training opinions (a learning curve) x the
+# dropout on the chunks, 20 combinations.
+GRID = {"share": [0.05, 0.1, 0.25, 0.5, 1.0], "chunk_dropout": [0.0, 0.1, 0.3, 0.5]}
 
 logger.remove()
 logger.add(sys.stderr, level="WARNING")
