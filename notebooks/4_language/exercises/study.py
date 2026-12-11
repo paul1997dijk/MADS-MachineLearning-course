@@ -71,7 +71,9 @@ SPACE = Space(
         ),  # narrow cards where blocks are cheap; 512 is study 7's winner
         "ends": False,  # study 6: every chunk reads best
         "ends_k": 1,  # not used without ends
-        "projection": "random",  # study 7: the dice squeezer at width 512 scored best
+        "projection": Choice(
+            ["random", "first"]
+        ),  # dice scores best, first costs fewest FLOPs
         "heads": 4,
         "conv": Choice([False, True]),  # each page reads its neighbours
         "conv_kernel": 3,
@@ -127,10 +129,12 @@ class Grid(optuna.samplers.BaseSampler):
         return combo[self.names.index(param_name)]
 
 
-# The grid of the search: the width of the dice card x each block on or off, 24 settings.
+# The grid of the search: the squeezer (dice or first) x the width of its card x each
+# block on or off, 48 settings.
 # Blocks cost about width x width parameters: at width 32 every combination stays under
 # the baseline's 13,325, at 512 every block goes far over it.
 GRID = {
+    "projection": ["random", "first"],
     "width": [32, 64, 512],
     "dense": [False, True],
     "attention": [False, True],
