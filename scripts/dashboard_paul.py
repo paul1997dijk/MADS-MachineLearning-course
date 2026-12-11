@@ -400,10 +400,11 @@ function renderFront() {
     <section class="card">
       <h2 id="paretotitle">Pareto front: ${YS[yKey].name} against ${COST[costKey].title}</h2>
       <p class="hint">Every run is a dot. Pick a study: its runs light up, and the solid line is the front as it stood after that study (the best ${YS[yKey].name} for each cost among the studies up to it); the dashed line is the front of all studies. Hover a dot for its run.</p>
-      <div class="controls"><span>cost on the x-axis</span><span class="seg" id="costseg" style="margin:0">
+      <div class="controls" style="display:grid;grid-template-columns:max-content max-content;gap:8px 14px">
+        <span>cost on the x-axis</span><span class="seg" id="costseg" style="margin:0">
         <button data-c="flops" aria-pressed="${costKey === "flops"}">FLOPs per image</button>
         <button data-c="params" aria-pressed="${costKey === "params"}">parameters</button></span>
-        ${HAS_F1 ? `<span style="margin-left:14px">y-axis</span><span class="seg" id="yseg" style="margin:0">
+        ${HAS_F1 ? `<span>score on the y-axis</span><span class="seg" id="yseg" style="margin:0">
         <button data-y="acc" aria-pressed="${yKey === "acc"}">validation accuracy</button>
         <button data-y="f1" aria-pressed="${yKey === "f1"}">macro F1</button></span>` : ""}</div>
       <div class="chips" id="chips"></div>
