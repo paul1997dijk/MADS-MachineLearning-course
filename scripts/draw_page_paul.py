@@ -38,10 +38,11 @@ layers by what it does to the shape.
 
 What it writes into `notebooks/<lesson>/exercises/`:
 
-- `model-<study>.svg` (in words) and `model-<study>-math.svg` (as formulas) for every
-  study;
+- `model-<study>.html` (in words: a diagram of the diagram kit of
+  `pages/huiswerk/diagram-kit.html`, an `<nn-flow>`) and `model-<study>-math.svg` (as
+  formulas) for every study;
 - `page-picture.html`: per study the five runs with the highest `--rank` metric, then
-  every drawing. If `page.toml` names no picture yet, it is set to this file.
+  every diagram, with the kit's script and stylesheet inlined so it draws. If `page.toml` names no picture yet, it is set to this file.
 """
 
 import argparse
@@ -221,6 +222,9 @@ def config_of(
             config[name] = typed(axis.fixed or "")
         elif name in options:
             config[name] = True if switch is None else switch[name]
+        elif axis.choices and "dropout" in name:
+            # a searched dropout is drawn at its highest, so it shows (at 0 it is skipped)
+            config[name] = typed(max(axis.choices, key=lambda c: float(c)))
         elif name in s.best:
             config[name] = s.best[name]
         elif axis.choices and ("depth" in name or "blocks" in name):
@@ -1238,6 +1242,298 @@ def draw(
     )
 
 
+# ---- the drawing in words, with the diagram kit -----------------------------------------
+
+KIT = ROOT / "pages" / "assets"
+BARS = (
+    torch.nn.GELU,
+    torch.nn.ReLU,
+    torch.nn.SiLU,
+    torch.nn.Sigmoid,
+    torch.nn.Tanh,
+    torch.nn.Dropout,
+    torch.nn.BatchNorm1d,
+    torch.nn.BatchNorm2d,
+    torch.nn.LayerNorm,
+)
+RNNS = (torch.nn.GRU, torch.nn.LSTM, torch.nn.RNN)
+
+
+def kit_assets() -> str:
+    """The diagram kit of `pages/huiswerk/diagram-kit.html`, inlined: its stylesheet and
+    its script, so a page that holds `<nn-flow>` draws it."""
+    css = (KIT / "nn-kit.css").read_text(encoding="utf-8")
+    js = (KIT / "nn-kit.js").read_text(encoding="utf-8")
+    return f"<style>{css}</style><script>{js}</script>"
+
+
+def dims(t: tuple[int, ...] | torch.Size) -> str:
+    """A shape in the kit's notation, batch first: `B × 64 × 64`."""
+    return " × ".join(["B", *(str(n) for n in tuple(t)[1:])])
+
+
+def attr(text: object) -> str:
+    return html.escape(str(text), quote=True)
+
+
+def is_bar(m: torch.nn.Module) -> bool:
+    """A layer the kit draws as a bar: it leaves the shape alone."""
+    return isinstance(m, BARS) or type(m).__name__ in ("RMSNorm", "GaussianNoise")
+
+
+def kind_of_layers(layers: list[torch.nn.Module]) -> str:
+    """The kit's kind of a block: `state` over the positions, `mix` with learned
+    weights, `plain` without."""
+    if any(isinstance(m, RNNS) for m in layers):
+        return "state"
+    if any(p.numel() for m in layers for p in m.parameters()):
+        return "mix"
+    return "plain"
+
+
+def join_op(designs: ModuleType, stage: str) -> str:
+    """How a stage joins a side stream onto the main path: ‖ concatenates, + adds,
+    × gates."""
+    try:
+        source = inspect.getsource(getattr(designs.DESIGN.module, stage))
+    except (OSError, TypeError):
+        return "‖"
+    if "cat(" in source:
+        return "‖"
+    if re.search(r"\w \* \w", source):
+        return "×"
+    if re.search(r"\w \+ \w", source):
+        return "+"
+    return "‖"
+
+
+def kit(s: Study, study: ModuleType, designs: ModuleType, harness: ModuleType) -> str:
+    """The design of study `s` as a diagram of the diagram kit (`<nn-flow>`), from the
+    same trace as the drawing as formulas: a stage is a block (or a bar when it leaves
+    the shape alone), a searched `@option` stands in an `nn-opt` frame, a repeat in an
+    `nn-loop` (its skip an `nn-skip`, or an `nn-join +` when the skip has weights), a
+    mixture of experts in `nn-experts`, and a second stream in an `nn-join` with its
+    `nn-side`."""
+    stage_axis = options_of(designs)
+    options = set(stage_axis.values())
+    config = config_of(s, options)
+    model, data = build(study, harness, config)
+    trace = designs.DESIGN.trace(model, data.example)  # ty: ignore[missing-attribute]
+    names = [t.stage for t in trace]
+    ops = stage_ops(designs, model, data.example)  # ty: ignore[missing-attribute]
+    if len(ops) != len(names) - 1:
+        raise RuntimeError(
+            f"{s.name}: the layers per stage do not line up with the trace"
+        )
+    moes = [
+        m for m in model.modules() if hasattr(m, "router") and hasattr(m, "experts")
+    ]
+    start, length, times = repeat(names[1:])
+    start += 1
+    after = start + length * times
+    holder = (
+        names[after]
+        if length
+        and after < len(names)
+        and calls(designs, names[after], names[start : start + length])
+        else None
+    )
+    side = side_branch(designs, holder, names[start : start + length])
+
+    def searched_axis(stage: str) -> str | None:
+        axis = stage_axis.get(stage)
+        return axis if axis and s.axes.get(axis, Axis(fixed="")).searched else None
+
+    def opt(stage: str, part: str) -> str:
+        axis = searched_axis(stage)
+        return f'<nn-opt name="{attr(axis)}">{part}</nn-opt>' if axis and part else part
+
+    def dropout_axis(p: float) -> str | None:
+        for n, a in s.axes.items():
+            if "dropout" in n and a.searched and config.get(n) == p:
+                return n
+        return None
+
+    def bar(m: torch.nn.Module) -> str:
+        if isinstance(m, torch.nn.Dropout):
+            if axis := dropout_axis(m.p):
+                return (
+                    f'<nn-opt name="{attr(axis + ": " + s.axes[axis].text())}">'
+                    "<nn-bar>dropout</nn-bar></nn-opt>"
+                )
+            return f"<nn-bar>dropout {m.p:g}</nn-bar>"
+        return f"<nn-bar>{attr(wrap_name(m))}</nn-bar>"
+
+    def leaf(m: torch.nn.Module) -> str:
+        if is_bar(m):
+            return bar(m)
+        if isinstance(m, torch.nn.Linear):
+            return (
+                f'<nn-block kind="mix" out="B × {m.out_features}" '
+                f'sub="{m.in_features} → {m.out_features}">linear</nn-block>'
+            )
+        return f'<nn-block kind="{kind_of_layers([m])}">{attr(wrap_name(m))}</nn-block>'
+
+    def experts(moe: torch.nn.Module, out: tuple[int, ...]) -> str:
+        every = list(moe.experts)  # ty: ignore[invalid-argument-type]
+        n, k = len(every), int(getattr(moe, "k", 1))
+        projections = {
+            id(p)
+            for m in every[0].modules()
+            if getattr(m, "residual", False)
+            for p in m.skips.modules()
+        }
+        leaves = [
+            m
+            for m in every[0].modules()
+            if not list(m.children()) and not skipped(m) and id(m) not in projections
+        ]
+        inner = "".join(leaf(m) for m in leaves)
+        return (
+            f'<nn-experts n="{n}" top="{k}" out="{dims(out)}">{inner}'
+            f'<nn-side out="B × {n}" sub="softmax, top {k}">router</nn-side></nn-experts>'
+        )
+
+    def owned(stage: str) -> list[torch.nn.Module]:
+        """The modules a stage's code uses (`self.attention`), for a stage whose layers
+        run their weights without a forward of their own."""
+        try:
+            source = inspect.getsource(getattr(designs.DESIGN.module, stage))
+        except (OSError, TypeError):
+            return []
+        found = []
+        for name in dict.fromkeys(re.findall(r"self\.(\w+)", source)):
+            m = getattr(model, name, None)
+            if isinstance(m, torch.nn.Module):
+                found.append(m)
+        return found
+
+    def part(i: int) -> str:
+        stage = names[i]
+        before, layers = ops[i - 1]
+        out = tuple(trace[i].shape)
+        for moe in moes:
+            if any(layer is moe.router for layer in layers):
+                return opt(stage, experts(moe, out))
+        live = [m for m in layers if not skipped(m)]
+        same = before is not None and tuple(before) == out
+        if same and layers and all(is_bar(m) for m in layers):
+            return opt(stage, "".join(bar(m) for m in live))  # a dropout of 0: left out
+        sub = layer_words(layers) or doc_line(designs, stage)
+        kind = kind_of_layers(live)
+        if not live and (mods := owned(stage)):
+            kind = kind_of_layers(mods)
+            sub = sub or ", ".join(type(m).__name__ for m in mods)
+        return opt(
+            stage,
+            f'<nn-block kind="{kind}" out="{dims(out)}" '
+            f'sub="{attr(sub)}">{attr(stage)}</nn-block>',
+        )
+
+    def loop() -> tuple[str, tuple[int, ...]]:
+        body = ""
+        main = [j for j in range(length) if j not in side]
+        if side:
+            inside = "".join(part(start + j) for j in main)
+            at = [start + j for j in sorted(side)]
+            if not any(not skipped(m) for i in at for m in ops[i - 1][1]):
+                body = f"<nn-skip>{inside}</nn-skip>"
+            else:
+                sub = " · ".join(layer_words(ops[i - 1][1]) for i in at)
+                body = (
+                    inside + f'<nn-join op="+" out="{dims(trace[at[-1]].shape)}">'
+                    f'<nn-side out="{dims(trace[at[-1]].shape)}" sub="{attr(sub)}">'
+                    f"{attr(' → '.join(names[i] for i in at))}</nn-side></nn-join>"
+                )
+        else:
+            body = "".join(part(start + j) for j in range(length))
+        rounds = [
+            tuple(trace[start + length * (r + 1) - 1].shape) for r in range(times)
+        ]
+        changing = [
+            d for d in range(1, len(rounds[0])) if len({r[d] for r in rounds}) > 1
+        ]
+        note = (
+            ("L = " if changing == [1] else f"dim {changing[0]} = ")
+            + ", ".join(str(r[changing[0]]) for r in rounds)
+            if len(changing) == 1
+            else "the same shape every round"
+        )
+        out = tuple(trace[after].shape) if holder else rounds[-1]
+        if holder:
+            note = f"{holder}: {note}"
+        for n, a in s.axes.items():
+            if a.searched and ("depth" in n or "blocks" in n):
+                note += f"; {n}: {a.text()}"
+        frame = (
+            f'<nn-loop times="{times}" note="{attr(note)}" out="{dims(out)}">'
+            f"{body}</nn-loop>"
+        )
+        return (opt(holder, frame) if holder else frame), out
+
+    parts = [f'<nn-in shape="{dims(trace[0].shape)}">input</nn-in>']
+    main_shape = tuple(trace[0].shape)
+    pending: list[int] = []  # stages of a second stream, waiting for their join
+    i = 1
+    while i < len(names):
+        if length and i == start:
+            frame, main_shape = loop()
+            parts.append(frame)
+            i = after + (1 if holder else 0)
+            continue
+        before, _ = ops[i - 1]
+        if i > 1 and before is not None and tuple(before) != main_shape:
+            pending.append(i)  # it does not take the main path: a second stream
+            i += 1
+            continue
+        if pending:
+            sub = " · ".join(layer_words(ops[j - 1][1]) for j in pending)
+            axis = searched_axis(names[i]) or next(
+                (a for j in pending if (a := searched_axis(names[j]))), None
+            )
+            join = (
+                f'<nn-join op="{join_op(designs, names[i])}" out="{dims(trace[i].shape)}">'
+                f'<nn-side out="{dims(trace[pending[-1]].shape)}" sub="{attr(sub)}">'
+                f"{attr(' → '.join(names[j] for j in pending))}</nn-side></nn-join>"
+            )
+            parts.append(
+                f'<nn-opt name="{attr(axis)}">{join}</nn-opt>' if axis else join
+            )
+            pending = []
+        else:
+            parts.append(part(i))
+        main_shape = tuple(trace[i].shape)
+        i += 1
+    classes = getattr(data, "classes", None)
+    parts.append(
+        f"<nn-in>{len(classes)} classes</nn-in>" if classes else "<nn-in>out</nn-in>"
+    )
+
+    searched = [f"{n}: {a.text()}" for n, a in s.axes.items() if a.searched]
+    fixed = [
+        f"{n} {a.fixed}" for n, a in s.axes.items() if not a.searched and n != "dataset"
+    ]
+    drawn_at = [
+        f"{n}={config[n]:.3g}" if isinstance(config[n], float) else f"{n}={config[n]}"
+        for n, a in s.axes.items()
+        if a.searched and n not in options
+    ]
+    note = (
+        f" Drawn at {', '.join(drawn_at)}{'' if s.best else ' (not run yet)'}."
+        if drawn_at
+        else ""
+    )
+    return (
+        f"<div class='kit-drawing'><h4>{html.escape(s.name)}</h4>"
+        f"<p class='kit-idea'>{html.escape(s.idea)}</p>"
+        f"<nn-flow>{''.join(parts)}</nn-flow>"
+        f"<p class='kit-note'><b>Searched</b> {html.escape('; '.join(searched) or 'nothing')}. "
+        f"<b>Fixed</b> {html.escape(', '.join(fixed))}. "
+        f"{n_params(s, study, harness, options)}.{html.escape(note)} "
+        "Dashed frame: what the search may leave out.</p></div>"
+    )
+
+
 # ---- the page picture -------------------------------------------------------------------
 
 
@@ -1262,7 +1558,9 @@ def setting(t: optuna.trial.FrozenTrial) -> str:
     return ", ".join(out) or "(nothing searched)"
 
 
-def page(found: list[Study], drawings: list[str], rank: str) -> str:
+def page(found: list[Study], drawings: list[tuple[str, str]], rank: str) -> str:
+    """The table of the best runs, then per study its diagram (the kit) and, folded
+    under it, the drawing as formulas."""
     rows = []
     for s in (s for s in found if s.trials):
         ranked = sorted(s.trials, key=lambda t: -metric(t, rank))[:TOP]
@@ -1293,16 +1591,23 @@ def page(found: list[Study], drawings: list[str], rank: str) -> str:
         if rows
         else ""
     )
-    grid = "".join(f"<figure style='margin:0'>{d}</figure>" for d in drawings)
+    grid = "".join(
+        f"<figure style='margin:0 0 20px'>{words}<details><summary>as formulas</summary>"
+        f"{math}</details></figure>"
+        for words, math in drawings
+    )
     return (
         "<div class='paul-studies'>"
         "<style>.paul-studies table td,.paul-studies table th{padding:4px 8px}"
         ".paul-studies table td{vertical-align:top}"
         ".paul-studies tbody tr.first{border-top:2px solid rgba(127,127,127,.6)}"
-        ".paul-studies svg{width:100%;height:auto;display:block;border-radius:14px}</style>"
+        ".paul-studies details svg{width:100%;height:auto;display:block;border-radius:14px}"
+        ".paul-studies .kit-drawing h4{margin:0}"
+        ".paul-studies .kit-idea,.paul-studies .kit-note{margin:.2em 0 .6em;font-size:13px;opacity:.8}"
+        ".paul-studies summary{cursor:pointer;font-size:13px}</style>"
+        f"{kit_assets()}"
         f"{table}<h3 style='margin:1.2em 0 .4em'>The design of every study</h3>"
-        "<div style='display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:16px'>"
-        f"{grid}</div></div>"
+        f"{grid}</div>"
     )
 
 
@@ -1341,16 +1646,14 @@ def main() -> None:
     found = studies(args.lesson, study, set(args.leave_out))
     drawings = []
     for s in found:
-        for math, suffix in ((False, ""), (True, "-math")):
-            picture = draw(s, study, designs, harness, math=math)
-            (folder / f"model-{s.name}{suffix}.svg").write_text(
-                picture, encoding="utf-8"
-            )
-            drawings.append(picture)
-            print(
-                f"model-{s.name}{suffix}.svg",
-                f"({len(s.trials)} trials)" if s.trials else "(not run yet)",
-            )
+        state = f"({len(s.trials)} trials)" if s.trials else "(not run yet)"
+        words = kit(s, study, designs, harness)
+        (folder / f"model-{s.name}.html").write_text(words, encoding="utf-8")
+        (folder / f"model-{s.name}.svg").unlink(missing_ok=True)  # the old drawing
+        math = draw(s, study, designs, harness, math=True)
+        (folder / f"model-{s.name}-math.svg").write_text(math, encoding="utf-8")
+        drawings.append((words, math))
+        print(f"model-{s.name}.html, model-{s.name}-math.svg", state)
     (folder / "page-picture.html").write_text(
         page(found, drawings, args.rank), encoding="utf-8"
     )

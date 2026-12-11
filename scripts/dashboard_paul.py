@@ -7,7 +7,8 @@ Run it from the root of the course repository, after a study has run or been dra
 The front tab holds the Pareto plot of every run (accuracy against FLOPs per image)
 and a heatmap of the best accuracy per study and per band of FLOPs. Every study gets a
 tab with its idea, its expectation, its five best runs and its design, switchable
-between the drawing in words (`model-<study>.svg`) and as formulas
+between the drawing in words (`model-<study>.html`, a diagram of the diagram kit of
+`pages/huiswerk/diagram-kit.html`) and as formulas
 (`model-<study>-math.svg`), both written by `draw_page_paul.py`.
 
 The page is written to `artefacts/dashboard/lesson<N>.html` (ignored by git), one file
@@ -179,15 +180,25 @@ def studies(lesson: int, folder: Path) -> list[dict]:
     for i, s in enumerate(out, 1):
         s["label"] = f"Study {i}"
         s["inspiration"] = inspiration.get(s["name"])
-        for kind, suffix in (("words", ""), ("math", "-math")):
-            path = folder / f"model-{s['name']}{suffix}.svg"
-            s[kind] = (
-                "data:image/svg+xml;base64,"
-                + base64.b64encode(path.read_bytes()).decode()
-                if path.exists()
-                else ""
-            )
+        # in words: the diagram of the diagram kit, as html; as formulas: the svg
+        words = folder / f"model-{s['name']}.html"
+        s["words"] = words.read_text(encoding="utf-8") if words.exists() else ""
+        math = folder / f"model-{s['name']}-math.svg"
+        s["math"] = (
+            "data:image/svg+xml;base64," + base64.b64encode(math.read_bytes()).decode()
+            if math.exists()
+            else ""
+        )
     return out
+
+
+def kit_assets() -> str:
+    """The diagram kit (`pages/assets/nn-kit.css` and `nn-kit.js`), inlined, so the
+    `<nn-flow>` of a drawing in words draws on the dashboard."""
+    assets = Path(__file__).resolve().parent.parent / "pages" / "assets"
+    css = (assets / "nn-kit.css").read_text(encoding="utf-8")
+    js = (assets / "nn-kit.js").read_text(encoding="utf-8")
+    return f"<style>{css}</style><script>{js}</script>"
 
 
 def references(lesson: int) -> list[dict]:
@@ -302,7 +313,10 @@ td.num, th.num { text-align: right; }
 .tag { font-size: 11px; color: var(--focus); border: 1px solid var(--focus); border-radius: 10px; padding: 0 7px; }
 .k { color: var(--text-secondary); font-size: 12px; }
 .row2 { display: grid; grid-template-columns: 1fr; gap: 18px; }
+.drawing .kit-drawing h4, .drawing .kit-idea { display: none; }
+.drawing .kit-note { font-size: 12px; color: var(--text-secondary); }
 </style>
+__KIT__
 </head>
 <body>
 <div class="viz-root">
@@ -756,8 +770,9 @@ function renderStudy(i) {
     </section>`;
   const show = () => {
     const src = s[view];
-    $("#drawing").innerHTML = src ? `<img alt="${esc(s.name)} ${view === "math" ? "as formulas" : "in words"}" src="${src}">`
-      : `<p class="empty-note">No drawing yet: run <code>uv run scripts/draw_page_paul.py --lesson ${DATA.lesson}</code>.</p>`;
+    $("#drawing").innerHTML = !src ? `<p class="empty-note">No drawing yet: run <code>uv run scripts/draw_page_paul.py --lesson ${DATA.lesson}</code>.</p>`
+      : view === "words" ? src
+      : `<img alt="${esc(s.name)} as formulas" src="${src}">`;
   };
   show();
   $(".seg").addEventListener("click", e => { const b = e.target.closest("button"); if (!b) return;
@@ -791,6 +806,7 @@ def main() -> None:
     page = (
         PAGE.replace("__LESSON__", str(args.lesson))
         .replace("__WHEN__", html.escape(datetime.now().strftime("%d %b %Y, %H:%M")))
+        .replace("__KIT__", kit_assets())
         .replace("__DATA__", json.dumps(data).replace("</", "<\\/"))
     )
     out.write_text(page, encoding="utf-8")
