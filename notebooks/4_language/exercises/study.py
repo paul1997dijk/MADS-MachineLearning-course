@@ -33,21 +33,20 @@ from hpo.search import Choice, Config, Float, Int, Space  # noqa: F401  (Float: 
 
 # What is your study called? Your first name, a dash, and what it studies, in lowercase
 # letters, digits and dashes: "sam-attention-on-few-opinions".
-STUDY = "paul-2-more-chunks-conv-stride-1"
+STUDY = "paul-3-width-regex-aggregate-search"
 
 # What does your study investigate, in a few words of your own? `builds_on` names the
 # idea yours starts from: the exercise as handed out (below), or an idea of the class by
 # its name as `make dashboard LESSON=4` shows it: builds_on="blissful-bee-18".
 IDEA = Idea.of(
-    "following the finding that stride 1 conv has a small benefit, I'm hoping that "
-    "more chunks of data leads to an increase",
-    builds_on="smiley-gibbon-76",
+    "I'm expecting that the regex addition will give me a higher macro F1",
+    builds_on=["smiley-gibbon-76", "decorated-bouncing-43"],
 )
 
 # What do you expect? One line, written before you run. A guess is enough, and so is
 # "I do not know yet, I want to see it". It is stored with the study and never checked:
 # it is there so the result can surprise you.
-EXPECTS = "expecting more data to lead to higher macro_f1"
+EXPECTS = "I'm expecting that the regex addition will give me a higher macro F1"
 
 # Which metric does the search maximise? "macro_f1", the mean F1 over the 13 issue
 # areas, so a small area counts as much as a large one; or "accuracy". Every run logs
@@ -66,16 +65,16 @@ SPACE = Space(
     {
         "dataset": "scotus",
         "share": 1.0,
-        "max_chunks": Choice([64, 128, 234]),
-        "width": 64,
+        "max_chunks": 234,
+        "width": Choice([16, 64]),
         "heads": 4,
-        "conv": True,
-        "conv_kernel": Choice([3, 5, 7]),
+        "conv": Choice([False, True]),  # on: study 1's winner, k3 s1 d5
+        "conv_kernel": 3,
         "conv_stride": 1,
-        "conv_depth": Choice([1, 3, 5]),
-        "attention": True,
-        "aggregate": "mean",
-        "regex": False,
+        "conv_depth": 5,
+        "attention": False,
+        "aggregate": Choice(["mean", "weighted"]),
+        "regex": Choice([False, True]),
         "dense": False,
         "dropout": 0.0,
         "lr": 1e-3,
@@ -84,7 +83,7 @@ SPACE = Space(
 )
 
 # How many minutes do you give this study, on this machine?
-MINUTES = 60
+MINUTES = 120
 
 
 class Grid(optuna.samplers.BaseSampler):
@@ -113,11 +112,12 @@ class Grid(optuna.samplers.BaseSampler):
         return combo[self.names.index(param_name)]
 
 
-# The grid of the search: kernel x depth x chunks read, 27 combinations.
+# The grid of the search: regex x aggregate x width x conv, 16 combinations.
 GRID = {
-    "conv_kernel": [3, 5, 7],
-    "conv_depth": [1, 3, 5],
-    "max_chunks": [64, 128, 234],
+    "regex": [False, True],
+    "aggregate": ["mean", "weighted"],
+    "width": [16, 64],
+    "conv": [False, True],
 }
 
 logger.remove()
