@@ -39,6 +39,10 @@ The choices of this design:
   the opinion's vector (4.5);
 - `dense`: a hidden layer of `width` numbers with GELU and `dropout` before the
   classifier; without it the model is linear after the projection, up to the attention.
+- `moe`: after that hidden layer, or in its place, a mixture of `n_experts` experts behind a
+  router that runs one of them per opinion (top-1, as in lesson 3). An expert is a
+  hidden layer of `expert_width` numbers with GELU; every expert feeds one shared
+  classifier. No load-balancing loss is added, so the router may favour a few experts.
 
 Read it in atlas before you train anything: the shape on every arrow, and where a choice
 leaves a stage out.
@@ -74,6 +78,7 @@ from vectormesh.components import (
     Dense,
     MaskedMeanAggregator,
     Projection,
+    SparseMoE,
 )
 from vectormesh.design import Design, option
 from vectormesh.types import Padded
@@ -91,7 +96,10 @@ class Config:
     conv_kernel: int = 3  # neighbouring chunks one conv reads; odd
     conv_stride: int = 1  # of the second conv of a block: 1 or 2
     conv_depth: int = 1  # blocks of Conv1D -> GELU -> Conv1D, each with a skip
+    n_experts: int = 4  # experts behind the router of `moe`
+    expert_width: int = 32  # numbers out of each expert of `moe`
     conv: bool = False
+    moe: bool = False
     attention: bool = False
     regex: bool = False
     dense: bool = False
@@ -104,6 +112,7 @@ class Opinion(nn.Module):
 
     mixing: Attention
     hidden_layer: Dense
+    experts: SparseMoE
     first_convs: nn.ModuleList
     second_convs: nn.ModuleList
     skip_convs: nn.ModuleList
@@ -163,7 +172,26 @@ class Opinion(nn.Module):
             self.hidden_layer = Dense(
                 self.d_fused, config.width, dropout=config.dropout
             )
-        self.d_head = config.width if config.dense else self.d_fused
+        # the experts read what comes before them: the hidden layer's output with
+        # `dense`, otherwise the fused features
+        self.d_moe = config.width if config.dense else self.d_fused
+        if config.moe:
+            self.experts = SparseMoE(
+                [
+                    Dense(self.d_moe, config.expert_width)
+                    for _ in range(config.n_experts)
+                ],
+                self.d_moe,
+                config.expert_width,
+                k=1,
+            )
+        self.d_head = (
+            config.expert_width
+            if config.moe
+            else config.width
+            if config.dense
+            else self.d_fused
+        )
         self.classifier = Projection(self.d_head, n_classes)
 
     @jaxtyped(typechecker=beartype)
@@ -260,6 +288,14 @@ class Opinion(nn.Module):
     ) -> Float[Tensor, "batch {self.width}"]:
         return self.hidden_layer(features)
 
+    @option("moe")
+    @jaxtyped(typechecker=beartype)
+    def mixture(
+        self, features: Float[Tensor, "batch {self.d_moe}"]
+    ) -> Float[Tensor, "batch {self.d_head}"]:
+        """MoE: the router runs one expert (Linear, GELU) per opinion"""
+        return self.experts(features)
+
     @jaxtyped(typechecker=beartype)
     def classify(
         self, features: Float[Tensor, "batch {self.d_head}"]
@@ -281,6 +317,8 @@ class Opinion(nn.Module):
             features = self.fuse(features, self.patterns(regex.values, regex.mask))
         if self.config.dense:
             features = self.hidden(features)
+        if self.config.moe:
+            features = self.mixture(features)
         return self.classify(features)
 
 

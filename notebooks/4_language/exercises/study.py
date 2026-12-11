@@ -23,7 +23,7 @@ from pathlib import Path
 import designs  # ty: ignore[import-not-found]  (a script's own folder is on sys.path)
 import optuna
 from designs import DESIGN  # ty: ignore[import-not-found]
-from harness import HARNESS  # ty: ignore[import-not-found]
+from harness import EPOCHS, HARNESS  # ty: ignore[import-not-found]
 from loguru import logger
 from torch import nn
 
@@ -33,20 +33,20 @@ from hpo.search import Choice, Config, Float, Int, Space  # noqa: F401  (Float: 
 
 # What is your study called? Your first name, a dash, and what it studies, in lowercase
 # letters, digits and dashes: "sam-attention-on-few-opinions".
-STUDY = "paul-3-width-regex-aggregate-search"
+STUDY = "paul-4-mixed-experts-search"
 
 # What does your study investigate, in a few words of your own? `builds_on` names the
 # idea yours starts from: the exercise as handed out (below), or an idea of the class by
 # its name as `make dashboard LESSON=4` shows it: builds_on="blissful-bee-18".
 IDEA = Idea.of(
-    "I'm expecting that the regex addition will give me a higher macro F1",
-    builds_on=["smiley-gibbon-76", "decorated-bouncing-43"],
+    "search for the amount of experts and the width of the experts on the weighted model",
+    builds_on="silky-penguin-53",
 )
 
 # What do you expect? One line, written before you run. A guess is enough, and so is
 # "I do not know yet, I want to see it". It is stored with the study and never checked:
 # it is there so the result can surprise you.
-EXPECTS = "I'm expecting that the regex addition will give me a higher macro F1"
+EXPECTS = "I'm expecting that a mixture of experts could help with improving the model"
 
 # Which metric does the search maximise? "macro_f1", the mean F1 over the 13 issue
 # areas, so a small area counts as much as a large one; or "accuracy". Every run logs
@@ -66,24 +66,27 @@ SPACE = Space(
         "dataset": "scotus",
         "share": 1.0,
         "max_chunks": 234,
-        "width": Choice([16, 64]),
+        "width": 64,
         "heads": 4,
-        "conv": Choice([False, True]),  # on: study 1's winner, k3 s1 d5
+        "conv": False,
         "conv_kernel": 3,
         "conv_stride": 1,
-        "conv_depth": 5,
+        "conv_depth": 1,
+        "moe": True,
+        "n_experts": Choice([2, 4, 8]),
+        "expert_width": Choice([16, 32, 64]),
         "attention": False,
-        "aggregate": Choice(["mean", "weighted"]),
-        "regex": Choice([False, True]),
+        "aggregate": "weighted",
+        "regex": False,
         "dense": False,
         "dropout": 0.0,
         "lr": 1e-3,
-        "epochs": 8,  # at most 8: the val loss was lowest at epoch 6-9 in study 1
+        "epochs": EPOCHS,  # until patience stops a run, as the baseline
     }
 )
 
 # How many minutes do you give this study, on this machine?
-MINUTES = 120
+MINUTES = 60
 
 
 class Grid(optuna.samplers.BaseSampler):
@@ -112,13 +115,8 @@ class Grid(optuna.samplers.BaseSampler):
         return combo[self.names.index(param_name)]
 
 
-# The grid of the search: regex x aggregate x width x conv, 16 combinations.
-GRID = {
-    "regex": [False, True],
-    "aggregate": ["mean", "weighted"],
-    "width": [16, 64],
-    "conv": [False, True],
-}
+# The grid of the search: experts x expert width, 9 combinations.
+GRID = {"n_experts": [2, 4, 8], "expert_width": [16, 32, 64]}
 
 logger.remove()
 logger.add(sys.stderr, level="WARNING")
