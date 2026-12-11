@@ -33,20 +33,23 @@ from hpo.search import Choice, Config, Float, Int, Space  # noqa: F401  (Float: 
 
 # What is your study called? Your first name, a dash, and what it studies, in lowercase
 # letters, digits and dashes: "sam-attention-on-few-opinions".
-STUDY = "paul-6-squeezers-front-last-page"
+STUDY = "paul-7-smallsqueeze-width-lr-search"
 
 # What does your study investigate, in a few words of your own? `builds_on` names the
 # idea yours starts from: the exercise as handed out (below), or an idea of the class by
 # its name as `make dashboard LESSON=4` shows it: builds_on="blissful-bee-18".
 IDEA = Idea.of(
-    "trying to make a model with less parameters than the head that does relatively well",
-    builds_on="chipper-caterpillar-68",
+    "focussing on the low parameter model, they learned slow and had problems because of width",
+    builds_on="foamy-newt-80",
 )
 
 # What do you expect? One line, written before you run. A guess is enough, and so is
 # "I do not know yet, I want to see it". It is stored with the study and never checked:
 # it is there so the result can surprise you.
-EXPECTS = "squeezer and page vectors have influence on macro F1"
+EXPECTS = (
+    "expecting that the results vary. expecting that wider dice squeezes get closer to "
+    "baseline and lr helps with the slow learning of the models"
+)
 
 # Which metric does the search maximise? "macro_f1", the mean F1 over the 13 issue
 # areas, so a small area counts as much as a large one; or "accuracy". Every run logs
@@ -66,10 +69,10 @@ SPACE = Space(
         "dataset": "scotus",
         "share": 1.0,  # study 5: more data is better
         "max_chunks": 234,
-        "width": 64,
-        "ends": Choice([False, True]),  # all chunks, or only both ends
-        "ends_k": Choice([1, 2, 4]),  # chunks from each end
-        "projection": Choice(["learned", "random", "first"]),
+        "width": Choice([64, 128, 256, 512]),  # numbers out of the squeezer
+        "ends": False,  # study 6: every chunk reads best
+        "ends_k": 1,  # not used without ends
+        "projection": Choice(["random", "first"]),  # the squeezers without weights
         "heads": 4,
         "conv": False,
         "conv_kernel": 3,
@@ -84,13 +87,13 @@ SPACE = Space(
         "dense": False,
         "dropout": 0.0,  # of `dense`, which is off
         "chunk_dropout": 0.3,  # study 5's winner
-        "lr": 1e-3,
+        "lr": Choice([1e-3, 3e-3, 1e-2]),
         "epochs": EPOCHS,  # until patience stops a run, as the baseline
     }
 )
 
 # How many minutes do you give this study, on this machine?
-MINUTES = 60
+MINUTES = 120
 
 
 class Grid(optuna.samplers.BaseSampler):
@@ -123,14 +126,13 @@ class Grid(optuna.samplers.BaseSampler):
         return combo[self.names.index(param_name)]
 
 
-# The grid of the search: which chunks are read (all, or k from each end) x the
-# projection (learned, a fixed random one, or the first 64 numbers), 12 settings. Without `ends`, ends_k is not
-# used; it stands at 1 only so the setting is complete.
-GRID = [
-    {"ends": ends, "ends_k": k, "projection": projection}
-    for ends, k in [(False, 1), (True, 1), (True, 2), (True, 4)]
-    for projection in ["learned", "random", "first"]
-]
+# The grid of the search: the squeezers without weights (random, first) x their width x
+# the learning rate, 24 settings.
+GRID = {
+    "projection": ["random", "first"],
+    "width": [64, 128, 256, 512],
+    "lr": [1e-3, 3e-3, 1e-2],
+}
 
 logger.remove()
 logger.add(sys.stderr, level="WARNING")
