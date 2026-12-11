@@ -33,20 +33,20 @@ from hpo.search import Choice, Config, Float, Int, Space  # noqa: F401  (Float: 
 
 # What is your study called? Your first name, a dash, and what it studies, in lowercase
 # letters, digits and dashes: "sam-attention-on-few-opinions".
-STUDY = "paul-5-share-dropout-search"
+STUDY = "paul-6-squeezers-front-last-page"
 
 # What does your study investigate, in a few words of your own? `builds_on` names the
 # idea yours starts from: the exercise as handed out (below), or an idea of the class by
 # its name as `make dashboard LESSON=4` shows it: builds_on="blissful-bee-18".
 IDEA = Idea.of(
-    "looking whether data is the limit",
-    builds_on="pearlescent-pelican-88",
+    "trying to make a model with less parameters than the head that does relatively well",
+    builds_on="chipper-caterpillar-68",
 )
 
 # What do you expect? One line, written before you run. A guess is enough, and so is
 # "I do not know yet, I want to see it". It is stored with the study and never checked:
 # it is there so the result can surprise you.
-EXPECTS = "expecting this to be somewhat the case"
+EXPECTS = "squeezer and page vectors have influence on macro F1"
 
 # Which metric does the search maximise? "macro_f1", the mean F1 over the 13 issue
 # areas, so a small area counts as much as a large one; or "accuracy". Every run logs
@@ -64,9 +64,12 @@ OBJECTIVE = "macro_f1"
 SPACE = Space(
     {
         "dataset": "scotus",
-        "share": Choice([0.05, 0.1, 0.25, 0.5, 1.0]),
+        "share": 1.0,  # study 5: more data is better
         "max_chunks": 234,
         "width": 64,
+        "ends": Choice([False, True]),  # all chunks, or only both ends
+        "ends_k": Choice([1, 2, 4]),  # chunks from each end
+        "projection": Choice(["learned", "random", "first"]),
         "heads": 4,
         "conv": False,
         "conv_kernel": 3,
@@ -80,7 +83,7 @@ SPACE = Space(
         "regex": False,
         "dense": False,
         "dropout": 0.0,  # of `dense`, which is off
-        "chunk_dropout": Choice([0.0, 0.1, 0.3, 0.5]),
+        "chunk_dropout": 0.3,  # study 5's winner
         "lr": 1e-3,
         "epochs": EPOCHS,  # until patience stops a run, as the baseline
     }
@@ -95,9 +98,13 @@ class Grid(optuna.samplers.BaseSampler):
     so each gets as many trials as the minutes allow. Optuna's own GridSampler stops
     the study after one round."""
 
-    def __init__(self, grid: dict[str, list]) -> None:
-        self.names = list(grid)
-        self.combos = list(itertools.product(*grid.values()))
+    def __init__(self, grid: dict[str, list] | list[dict]) -> None:
+        if isinstance(grid, dict):  # every combination of the lists
+            self.names = list(grid)
+            self.combos = list(itertools.product(*grid.values()))
+        else:  # the settings as listed
+            self.names = list(grid[0])
+            self.combos = [tuple(g[n] for n in self.names) for g in grid]
         random.Random(0).shuffle(self.combos)
         self.other = optuna.samplers.RandomSampler()
 
@@ -116,9 +123,14 @@ class Grid(optuna.samplers.BaseSampler):
         return combo[self.names.index(param_name)]
 
 
-# The grid of the search: the share of the training opinions (a learning curve) x the
-# dropout on the chunks, 20 combinations.
-GRID = {"share": [0.05, 0.1, 0.25, 0.5, 1.0], "chunk_dropout": [0.0, 0.1, 0.3, 0.5]}
+# The grid of the search: which chunks are read (all, or k from each end) x the
+# projection (learned, a fixed random one, or the first 64 numbers), 12 settings. Without `ends`, ends_k is not
+# used; it stands at 1 only so the setting is complete.
+GRID = [
+    {"ends": ends, "ends_k": k, "projection": projection}
+    for ends, k in [(False, 1), (True, 1), (True, 2), (True, 4)]
+    for projection in ["learned", "random", "first"]
+]
 
 logger.remove()
 logger.add(sys.stderr, level="WARNING")

@@ -18,6 +18,15 @@ The config a trial draws picks the subgraph that is built. `option` and `Design`
 The choices of this design:
 
 - `width`: the numbers per chunk after the projection (4.3: 64);
+- `ends`: before the projection, only the first `ends_k` and the last `ends_k` real chunks
+  of every opinion, where the introduction and the conclusion stand; an opinion of fewer
+  than 2 x `ends_k` chunks keeps every chunk, once. Without it every chunk is read;
+- `projection`: `"learned"`, a Linear layer 1024 -> `width` that trains (1024 x `width`
+  parameters), `"random"`, a matrix drawn once from N(0, 1/`width`) with a fixed seed and
+  never trained: no parameters, the same FLOPs. A random projection keeps the distances
+  between chunks about the same (Johnson-Lindenstrauss), so it asks how much learning the
+  projection adds; or `"first"`, the first `width` of the 1024 numbers, the rest dropped:
+  no parameters, no FLOPs. bge was not trained to put its most telling numbers first;
 - `conv`: `conv_depth` blocks of Conv1D -> GELU -> Conv1D along the chunks, between the
   projection and the attention, each with a skip around it: `x + block(x)`. A block's
   first conv keeps the number of chunks, its second has stride `conv_stride`: 1 keeps
@@ -92,6 +101,8 @@ class Config:
     a field the space leaves out keeps its default here."""
 
     width: int = 64  # numbers per chunk after the projection
+    ends_k: int = 2  # chunks from each end of an opinion that `ends` keeps
+    projection: Literal["learned", "random", "first"] = "learned"
     heads: int = 4  # heads of the attention over chunks; `width` must divide by it
     aggregate: Literal["mean", "weighted"] = "mean"
     dropout: float = 0.0  # in the hidden layer of `dense`
@@ -106,6 +117,35 @@ class Config:
     attention: bool = False
     regex: bool = False
     dense: bool = False
+    ends: bool = False
+
+
+class RandomProjection(nn.Module):
+    """A fixed random projection, `dim` -> `width`: a matrix drawn once from N(0, 1/width)
+    with seed `seed`, kept as a buffer, so it never trains and counts no parameters."""
+
+    weight: Tensor
+
+    def __init__(self, dim: int, width: int, seed: int = 0) -> None:
+        super().__init__()
+        draw = torch.Generator().manual_seed(seed)
+        self.register_buffer(
+            "weight", torch.randn(dim, width, generator=draw) / width**0.5
+        )
+
+    def forward(self, x: Tensor) -> Tensor:
+        return x @ self.weight
+
+
+class Truncation(nn.Module):
+    """The first `width` numbers of every vector, the rest dropped: no parameters."""
+
+    def __init__(self, width: int) -> None:
+        super().__init__()
+        self.width = width
+
+    def forward(self, x: Tensor) -> Tensor:
+        return x[..., : self.width]
 
 
 class Opinion(nn.Module):
@@ -138,7 +178,24 @@ class Opinion(nn.Module):
         self.config = config
         self.dim, self.n_patterns, self.n_classes = dim, n_patterns, n_classes
         self.width = config.width
-        self.projection = Projection(dim, config.width)
+        if config.ends and config.ends_k < 1:
+            raise ValueError(
+                f"Opinion: ends_k {config.ends_k} must be at least 1 chunk from each end"
+            )
+        if config.projection not in ("learned", "random", "first"):
+            raise ValueError(
+                "Opinion: projection is learned, random or first, not "
+                f"{config.projection!r}"
+            )
+        if config.projection == "first" and config.width > dim:
+            raise ValueError(
+                f"Opinion: width {config.width} is more than the {dim} numbers"
+            )
+        self.projection = {
+            "learned": lambda: Projection(dim, config.width),
+            "random": lambda: RandomProjection(dim, config.width),
+            "first": lambda: Truncation(config.width),
+        }[config.projection]()
         self.chunk_drop = nn.Dropout(config.chunk_dropout)
         if config.conv:
             if config.conv_kernel % 2 == 0 or config.conv_stride not in (1, 2):
@@ -197,6 +254,25 @@ class Opinion(nn.Module):
             else self.d_fused
         )
         self.classifier = Projection(self.d_head, n_classes)
+
+    @option("ends")
+    @jaxtyped(typechecker=beartype)
+    def ends(
+        self,
+        chunks: Float[Tensor, "batch chunks {self.dim}"],
+        mask: Bool[Tensor, "batch chunks"],
+    ) -> tuple[Float[Tensor, "batch fewer {self.dim}"], Bool[Tensor, "batch fewer"]]:
+        """The first and the last `ends_k` real chunks: introduction and conclusion"""
+        k = self.config.ends_k
+        n = mask.sum(1, keepdim=True)  # real chunks per opinion, (batch, 1)
+        j = torch.arange(2 * k, device=chunks.device).unsqueeze(0)  # (1, 2k)
+        first = j < k
+        at = torch.where(first, j, n - 2 * k + j)  # the place of each kept chunk
+        # a first chunk is kept if the opinion has it; a last one if it is no first one
+        keep = torch.where(first, j < n, at >= k) & (at >= 0)
+        at = at.clamp(0, chunks.shape[1] - 1)
+        picked = chunks.gather(1, at.unsqueeze(-1).expand(-1, -1, chunks.shape[2]))
+        return picked * keep.unsqueeze(-1), keep
 
     @jaxtyped(typechecker=beartype)
     def project(
@@ -318,7 +394,10 @@ class Opinion(nn.Module):
         self, streams: tuple[Padded, Padded]
     ) -> Float[Tensor, "batch {self.n_classes}"]:
         embed, regex = streams
-        chunks, mask = self.project(embed.values), embed.mask
+        chunks, mask = embed.values, embed.mask
+        if self.config.ends:
+            chunks, mask = self.ends(chunks, mask)
+        chunks = self.project(chunks)
         chunks = self.drop(chunks)
         if self.config.conv:
             chunks, mask = self.convolve(chunks, mask)
