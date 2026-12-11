@@ -33,23 +33,20 @@ from hpo.search import Choice, Config, Float, Int, Space  # noqa: F401  (Float: 
 
 # What is your study called? Your first name, a dash, and what it studies, in lowercase
 # letters, digits and dashes: "sam-attention-on-few-opinions".
-STUDY = "paul-7-smallsqueeze-width-lr-search"
+STUDY = "paul-8-search-densexattentionxconv"
 
 # What does your study investigate, in a few words of your own? `builds_on` names the
 # idea yours starts from: the exercise as handed out (below), or an idea of the class by
 # its name as `make dashboard LESSON=4` shows it: builds_on="blissful-bee-18".
 IDEA = Idea.of(
-    "focussing on the low parameter model, they learned slow and had problems because of width",
-    builds_on="foamy-newt-80",
+    "adding complexity to study 7's results will get higher macro F1",
+    builds_on="rubbery-chameleon-04",
 )
 
 # What do you expect? One line, written before you run. A guess is enough, and so is
 # "I do not know yet, I want to see it". It is stored with the study and never checked:
 # it is there so the result can surprise you.
-EXPECTS = (
-    "expecting that the results vary. expecting that wider dice squeezes get closer to "
-    "baseline and lr helps with the slow learning of the models"
-)
+EXPECTS = "higher F1 as complexity increases"
 
 # Which metric does the search maximise? "macro_f1", the mean F1 over the 13 issue
 # areas, so a small area counts as much as a large one; or "accuracy". Every run logs
@@ -69,25 +66,29 @@ SPACE = Space(
         "dataset": "scotus",
         "share": 1.0,  # study 5: more data is better
         "max_chunks": 234,
-        "width": Choice([64, 128, 256, 512]),  # numbers out of the squeezer
+        "width": Choice(
+            [32, 64, 512]
+        ),  # narrow cards where blocks are cheap; 512 is study 7's winner
         "ends": False,  # study 6: every chunk reads best
         "ends_k": 1,  # not used without ends
-        "projection": Choice(["random", "first"]),  # the squeezers without weights
+        "projection": "random",  # study 7: the dice squeezer at width 512 scored best
         "heads": 4,
-        "conv": False,
+        "conv": Choice([False, True]),  # each page reads its neighbours
         "conv_kernel": 3,
         "conv_stride": 1,
         "conv_depth": 1,
         "moe": False,  # study 4: the mixture of experts added nothing
         "n_experts": 4,
         "expert_width": 32,
-        "attention": False,
+        "attention": Choice([False, True]),  # every page looks at every other page
         "aggregate": "weighted",
         "regex": False,
-        "dense": False,
-        "dropout": 0.0,  # of `dense`, which is off
+        "dense": Choice(
+            [False, True]
+        ),  # a hidden layer with GELU before the classifier
+        "dropout": 0.0,  # of `dense`: kept off, to change one thing at a time
         "chunk_dropout": 0.3,  # study 5's winner
-        "lr": Choice([1e-3, 3e-3, 1e-2]),
+        "lr": 1e-3,  # study 7: best at width 512
         "epochs": EPOCHS,  # until patience stops a run, as the baseline
     }
 )
@@ -126,12 +127,14 @@ class Grid(optuna.samplers.BaseSampler):
         return combo[self.names.index(param_name)]
 
 
-# The grid of the search: the squeezers without weights (random, first) x their width x
-# the learning rate, 24 settings.
+# The grid of the search: the width of the dice card x each block on or off, 24 settings.
+# Blocks cost about width x width parameters: at width 32 every combination stays under
+# the baseline's 13,325, at 512 every block goes far over it.
 GRID = {
-    "projection": ["random", "first"],
-    "width": [64, 128, 256, 512],
-    "lr": [1e-3, 3e-3, 1e-2],
+    "width": [32, 64, 512],
+    "dense": [False, True],
+    "attention": [False, True],
+    "conv": [False, True],
 }
 
 logger.remove()
