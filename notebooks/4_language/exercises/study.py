@@ -19,11 +19,12 @@ import itertools
 import random
 import sys
 from pathlib import Path
+from typing import cast
 
 import designs  # ty: ignore[import-not-found]  (a script's own folder is on sys.path)
 import optuna
 from designs import DESIGN  # ty: ignore[import-not-found]
-from harness import EPOCHS, HARNESS  # ty: ignore[import-not-found]
+from harness import EPOCHS, HARNESS, Opinions  # ty: ignore[import-not-found]
 from loguru import logger
 from torch import nn
 
@@ -33,22 +34,21 @@ from hpo.search import Choice, Config, Float, Int, Space  # noqa: F401  (Float: 
 
 # What is your study called? Your first name, a dash, and what it studies, in lowercase
 # letters, digits and dashes: "sam-attention-on-few-opinions".
-STUDY = "paul-9-heads-window-attention-search"
+STUDY = "paul-10-neighbours-handicap-search"
 
 # What does your study investigate, in a few words of your own? `builds_on` names the
 # idea yours starts from: the exercise as handed out (below), or an idea of the class by
 # its name as `make dashboard LESSON=4` shows it: builds_on="blissful-bee-18".
 IDEA = Idea.of(
-    "using multi headed attention and adding masking",
+    "the votes of the nearest neighbours as a second stream, and prioritize areas 4, 9, "
+    "10 and 6",
     builds_on="rubbery-chameleon-04",
 )
 
 # What do you expect? One line, written before you run. A guess is enough, and so is
 # "I do not know yet, I want to see it". It is stored with the study and never checked:
 # it is there so the result can surprise you.
-EXPECTS = (
-    "I do not know yet what the number of heads and a window mask do, I want to see it"
-)
+EXPECTS = "I do not know yet what the neighbours and the handicap do, I want to see it"
 
 # Which metric does the search maximise? "macro_f1", the mean F1 over the 13 issue
 # areas, so a small area counts as much as a large one; or "accuracy". Every run logs
@@ -68,12 +68,12 @@ SPACE = Space(
         "dataset": "scotus",
         "share": 1.0,  # study 5: more data is better
         "max_chunks": 234,
-        "width": 64,  # attention costs 17,550 parameters here; every head count divides it
+        "width": 512,  # study 7's winner: dice at width 512, no blocks
         "ends": False,  # study 6: every chunk reads best
         "ends_k": 1,  # not used without ends
         "projection": "random",  # study 7: the dice squeezer scored best
-        "heads": Choice([1, 2, 4, 8]),  # ways of looking, each on width / heads numbers
-        "window": Choice([0, 1, 2, 4]),  # a page sees pages this far away; 0: all
+        "heads": 4,
+        "window": 0,
         "conv": False,
         "conv_kernel": 3,
         "conv_stride": 1,
@@ -81,7 +81,7 @@ SPACE = Space(
         "moe": False,  # study 4: the mixture of experts added nothing
         "n_experts": 4,
         "expert_width": 32,
-        "attention": True,  # the stage this study looks into
+        "attention": False,
         "aggregate": "weighted",
         "regex": False,
         "dense": False,
@@ -89,6 +89,11 @@ SPACE = Space(
         "chunk_dropout": 0.3,  # study 5's winner
         "lr": 1e-3,  # study 7: best at width 512
         "epochs": EPOCHS,  # until patience stops a run, as the baseline
+        "neighbours": Choice(
+            [False, True]
+        ),  # the votes of the nearest training opinions
+        "k": Choice([3, 5, 10]),  # neighbours that vote; best 3-5 in the quick test
+        "handicap": Choice([0.0, 0.5, 1.0]),  # pushes areas 4, 6, 9, 10 while training
     }
 )
 
@@ -126,12 +131,14 @@ class Grid(optuna.samplers.BaseSampler):
         return combo[self.names.index(param_name)]
 
 
-# The grid of the search: the heads of the attention x the window of its mask, 16
-# settings. The heads add no parameters: they split the 64 numbers of a page.
-GRID = {
-    "heads": [1, 2, 4, 8],
-    "window": [0, 1, 2, 4],
-}
+# The grid of the search: the neighbours off (k unused) or on with 3, 5 or 10 voters, x
+# the handicap on areas 4, 6, 9 and 10, 12 settings.
+GRID = [
+    {"neighbours": on, "k": k, "handicap": h}
+    for on, ks in ((False, [5]), (True, [3, 5, 10]))
+    for k in ks
+    for h in [0.0, 0.5, 1.0]
+]
 
 logger.remove()
 logger.add(sys.stderr, level="WARNING")
@@ -139,12 +146,16 @@ optuna.logging.set_verbosity(optuna.logging.WARNING)
 
 
 def make_model(config: Config, data: Data) -> nn.Module:
-    return DESIGN.build(
+    model = DESIGN.build(
         config,
         dim=data.dims["dim"],
         n_patterns=data.dims["n_patterns"],
         n_classes=len(data.classes),
     )
+    if model.config.neighbours:  # the index: the training opinions of this run
+        docs = cast(Opinions, data.train.dataset).docs
+        model.remember(designs.opinion_cards(docs.streams["embed"]), docs.labels)
+    return model
 
 
 def main() -> None:

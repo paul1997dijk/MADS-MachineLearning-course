@@ -50,6 +50,15 @@ The choices of this design:
   the opinion's vector (4.5);
 - `chunk_dropout`: right after the projection, while training, a share of the numbers of
   every chunk set to zero (and the rest scaled up), against overfitting; 0 leaves it out;
+- `neighbours`: the votes of the `k` nearest training opinions (cosine distance between
+  opinion cards, the mean of their bge chunks, as 4.4 retrieves chunks), 13 shares that
+  add up to 1, concatenated beside the opinion's vector. A closer neighbour counts more.
+  The index holds the training opinions of the run (`remember`, called by `make_model`);
+  while training an opinion never finds itself in it;
+- `handicap`: while training, this much is subtracted from the scores of the areas in
+  `FOCUS_AREAS` (4, 6, 9, 10) before the loss, so the model learns to give them higher
+  scores; predictions are made without it, so those areas win more doubtful opinions
+  (logit adjustment, Menon et al., 2021, on chosen areas); 0 leaves it out;
 - `dense`: a hidden layer of `width` numbers with GELU and `dropout` before the
   classifier; without it the model is linear after the projection, up to the attention.
 - `moe`: after that hidden layer, or in its place, a mixture of `n_experts` experts behind a
@@ -121,6 +130,14 @@ class Config:
     regex: bool = False
     dense: bool = False
     ends: bool = False
+    neighbours: bool = False
+    k: int = 5  # training opinions that vote with `neighbours`
+    handicap: float = 0.0  # subtracted, while training, from the scores of FOCUS_AREAS
+
+
+# The issue areas the handicap pushes, as lex_glue numbers them: the weakest ones with
+# enough data to learn from (area 13 has one training opinion).
+FOCUS_AREAS = (4, 6, 9, 10)
 
 
 class RandomProjection(nn.Module):
@@ -162,6 +179,9 @@ class Opinion(nn.Module):
     first_convs: nn.ModuleList
     second_convs: nn.ModuleList
     skip_convs: nn.ModuleList
+    index_cards: Tensor  # buffers of `neighbours` and `handicap`
+    index_labels: Tensor
+    focus: Tensor
 
     def __init__(
         self, config: Config, dim: int, n_patterns: int, n_classes: int
@@ -173,6 +193,8 @@ class Opinion(nn.Module):
                 "layer and no projection is the baseline, which study.py measures by "
                 "itself"
             )
+        if config.k < 1:
+            raise ValueError(f"Opinion: k {config.k} must be at least 1")
         if config.window < 0:
             raise ValueError(f"Opinion: window {config.window} must be 0 (all) or more")
         if config.attention and config.width % config.heads:
@@ -233,7 +255,16 @@ class Opinion(nn.Module):
             else MaskedMeanAggregator()
         )
         self.mean = MaskedMeanAggregator()
-        self.d_fused = config.width + (n_patterns if config.regex else 0)
+        self.d_mixed = config.width + (n_patterns if config.regex else 0)
+        self.d_fused = self.d_mixed + (n_classes if config.neighbours else 0)
+        # the index of `neighbours`: filled by `remember`, kept out of the state dict
+        self.register_buffer("index_cards", torch.zeros(0, dim), persistent=False)
+        self.register_buffer(
+            "index_labels", torch.zeros(0, dtype=torch.long), persistent=False
+        )
+        focus = torch.zeros(n_classes)
+        focus[[area - 1 for area in FOCUS_AREAS if area <= n_classes]] = config.handicap
+        self.register_buffer("focus", focus, persistent=False)
         if config.dense:
             self.hidden_layer = Dense(
                 self.d_fused, config.width, dropout=config.dropout
@@ -388,8 +419,41 @@ class Opinion(nn.Module):
         self,
         opinion: Float[Tensor, "batch {self.width}"],
         shares: Float[Tensor, "batch {self.n_patterns}"],
-    ) -> Float[Tensor, "batch {self.d_fused}"]:
+    ) -> Float[Tensor, "batch {self.d_mixed}"]:
         return torch.cat([opinion, shares], dim=-1)
+
+    def remember(self, cards: Float[Tensor, "n {self.dim}"], labels: Tensor) -> None:
+        """The index of `neighbours`: one card per training opinion and its area."""
+        self.index_cards = nn.functional.normalize(cards.float(), dim=-1)
+        self.index_labels = labels.long()
+
+    @option("neighbours")
+    @jaxtyped(typechecker=beartype)
+    def vote(
+        self,
+        chunks: Float[Tensor, "batch chunks {self.dim}"],
+        mask: Bool[Tensor, "batch chunks"],
+    ) -> Float[Tensor, "batch {self.n_classes}"]:
+        """The areas of the k nearest training opinions, closer ones weighing more"""
+        if not len(self.index_cards):
+            raise ValueError("Opinion: neighbours needs an index; call remember first")
+        card = nn.functional.normalize(masked_mean(chunks, mask), dim=-1)
+        near = card @ self.index_cards.T  # cosine similarity to every training card
+        if self.training:  # an opinion of the index never finds itself
+            near = near.masked_fill(near > 0.9999, -2.0)
+        top = near.topk(min(self.config.k, near.shape[1]), dim=-1)
+        weight = torch.exp((top.values - 1) / 0.05)
+        votes = torch.zeros(len(card), self.n_classes, device=card.device)
+        votes.scatter_add_(1, self.index_labels[top.indices], weight)
+        return votes / votes.sum(-1, keepdim=True)
+
+    @jaxtyped(typechecker=beartype)
+    def join(
+        self,
+        features: Float[Tensor, "batch {self.d_mixed}"],
+        votes: Float[Tensor, "batch {self.n_classes}"],
+    ) -> Float[Tensor, "batch {self.d_fused}"]:
+        return torch.cat([features, votes], dim=-1)
 
     @option("dense")
     @jaxtyped(typechecker=beartype)
@@ -418,6 +482,8 @@ class Opinion(nn.Module):
     ) -> Float[Tensor, "batch {self.n_classes}"]:
         embed, regex = streams
         chunks, mask = embed.values, embed.mask
+        if self.config.neighbours:
+            votes = self.vote(chunks, mask)
         if self.config.ends:
             chunks, mask = self.ends(chunks, mask)
         chunks = self.project(chunks)
@@ -429,11 +495,29 @@ class Opinion(nn.Module):
         features = self.aggregate(chunks, mask)
         if self.config.regex:
             features = self.fuse(features, self.patterns(regex.values, regex.mask))
+        if self.config.neighbours:
+            features = self.join(features, votes)
         if self.config.dense:
             features = self.hidden(features)
         if self.config.moe:
             features = self.mixture(features)
-        return self.classify(features)
+        scores = self.classify(features)
+        if self.training and self.config.handicap:
+            scores = scores - self.focus  # the handicap: only while training
+        return scores
+
+
+def masked_mean(
+    chunks: Float[Tensor, "batch chunks dim"], mask: Bool[Tensor, "batch chunks"]
+) -> Float[Tensor, "batch dim"]:
+    """The mean of the real chunks of every opinion: its card."""
+    weights = mask.unsqueeze(-1).float()
+    return (chunks * weights).sum(1) / weights.sum(1).clamp(min=1)
+
+
+def opinion_cards(chunks: list[Tensor]) -> Tensor:
+    """One card per opinion, the mean of its chunks: the index of `neighbours`."""
+    return torch.stack([c.float().mean(0) for c in chunks])
 
 
 # The model and the config that switches its options, as the study reads them.
