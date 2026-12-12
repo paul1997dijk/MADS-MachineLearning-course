@@ -34,21 +34,20 @@ from hpo.search import Choice, Config, Float, Int, Space  # noqa: F401  (Float: 
 
 # What is your study called? Your first name, a dash, and what it studies, in lowercase
 # letters, digits and dashes: "sam-attention-on-few-opinions".
-STUDY = "paul-10-neighbours-handicap-search"
+STUDY = "paul-11-squeeze-neighbours-handicap"
 
 # What does your study investigate, in a few words of your own? `builds_on` names the
 # idea yours starts from: the exercise as handed out (below), or an idea of the class by
 # its name as `make dashboard LESSON=4` shows it: builds_on="blissful-bee-18".
 IDEA = Idea.of(
-    "the votes of the nearest neighbours as a second stream, and prioritize areas 4, 9, "
-    "10 and 6",
-    builds_on="rubbery-chameleon-04",
+    "the squeeze to help reduce parameters and flops while keeping the macro F1",
+    builds_on="giggly-grasshopper-94",
 )
 
 # What do you expect? One line, written before you run. A guess is enough, and so is
 # "I do not know yet, I want to see it". It is stored with the study and never checked:
 # it is there so the result can surprise you.
-EXPECTS = "I do not know yet what the neighbours and the handicap do, I want to see it"
+EXPECTS = "im expecting the first squeeze to help and dice squeeze not"
 
 # Which metric does the search maximise? "macro_f1", the mean F1 over the 13 issue
 # areas, so a small area counts as much as a large one; or "accuracy". Every run logs
@@ -71,7 +70,9 @@ SPACE = Space(
         "width": 512,  # study 7's winner: dice at width 512, no blocks
         "ends": False,  # study 6: every chunk reads best
         "ends_k": 1,  # not used without ends
-        "projection": "random",  # study 7: the dice squeezer scored best
+        "projection": Choice(
+            ["random", "first"]
+        ),  # dice: 19M FLOPs, first: almost none
         "heads": 4,
         "window": 0,
         "conv": False,
@@ -92,8 +93,8 @@ SPACE = Space(
         "neighbours": Choice(
             [False, True]
         ),  # the votes of the nearest training opinions
-        "k": Choice([3, 5, 10]),  # neighbours that vote; best 3-5 in the quick test
-        "handicap": Choice([0.0, 0.5, 1.0]),  # pushes areas 4, 6, 9, 10 while training
+        "k": 5,  # study 10: k = 5 scored best
+        "handicap": Choice([0.0, 1.0]),  # pushes areas 4, 6, 9, 10 while training
     }
 )
 
@@ -131,14 +132,13 @@ class Grid(optuna.samplers.BaseSampler):
         return combo[self.names.index(param_name)]
 
 
-# The grid of the search: the neighbours off (k unused) or on with 3, 5 or 10 voters, x
-# the handicap on areas 4, 6, 9 and 10, 12 settings.
-GRID = [
-    {"neighbours": on, "k": k, "handicap": h}
-    for on, ks in ((False, [5]), (True, [3, 5, 10]))
-    for k in ks
-    for h in [0.0, 0.5, 1.0]
-]
+# The grid of the search: the squeezer (dice or first) x the neighbours off or on (k = 5)
+# x the handicap on areas 4, 6, 9 and 10 off or on, 8 settings.
+GRID = {
+    "projection": ["random", "first"],
+    "neighbours": [False, True],
+    "handicap": [0.0, 1.0],
+}
 
 logger.remove()
 logger.add(sys.stderr, level="WARNING")
