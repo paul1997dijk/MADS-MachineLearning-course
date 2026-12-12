@@ -36,7 +36,9 @@ The choices of this design:
 - `attention`: attention over the chunks of an opinion before the aggregation, with
   `heads` heads (4.3's attention head; vectormesh's `Attention` drops 10% of the
   attention weights while it trains). It adds no position vectors, so it does not see
-  the order of the chunks (4.2.3). Within a chunk bge already attended; across
+  the order of the chunks (4.2.3). With `window` above 0 a chunk attends only to the
+  chunks at most `window` places away (a band mask beside the padding mask), the only
+  sense of nearness it then has; 0 lets every chunk see every chunk. Within a chunk bge already attended; across
   chunks this stage adds parameters the training opinions must train. The mean right
   after it makes the pair a weighted mean of the chunks whose weights depend on the
   other chunks of the opinion; a stage between them (the feed-forward layer of a
@@ -104,6 +106,7 @@ class Config:
     ends_k: int = 2  # chunks from each end of an opinion that `ends` keeps
     projection: Literal["learned", "random", "first"] = "learned"
     heads: int = 4  # heads of the attention over chunks; `width` must divide by it
+    window: int = 0  # attention: a chunk sees the chunks at most this far away; 0: all
     aggregate: Literal["mean", "weighted"] = "mean"
     dropout: float = 0.0  # in the hidden layer of `dense`
     chunk_dropout: float = 0.0  # on every chunk vector, right after the projection
@@ -170,6 +173,8 @@ class Opinion(nn.Module):
                 "layer and no projection is the baseline, which study.py measures by "
                 "itself"
             )
+        if config.window < 0:
+            raise ValueError(f"Opinion: window {config.window} must be 0 (all) or more")
         if config.attention and config.width % config.heads:
             raise ValueError(
                 f"Opinion: width {config.width} does not split over {config.heads} "
@@ -341,7 +346,25 @@ class Opinion(nn.Module):
         chunks: Float[Tensor, "batch chunks {self.width}"],
         mask: Bool[Tensor, "batch chunks"],
     ) -> Float[Tensor, "batch chunks {self.width}"]:
-        return self.mixing(Padded(chunks, mask)).values  # padding is never attended to
+        if not self.config.window:
+            return self.mixing(
+                Padded(chunks, mask)
+            ).values  # padding is never attended to
+        attn = self.mixing.attn
+        return attn(
+            chunks, chunks, chunks, attn_mask=self.window_mask(mask), need_weights=False
+        )[0]
+
+    def window_mask(self, mask: Bool[Tensor, "batch chunks"]) -> Tensor:
+        """True where a chunk may not look: further than `window` chunks away, or at
+        padding. Every chunk may look at itself, so a padding chunk far from any real
+        one still has something to attend to (its output is never read)."""
+        n = mask.shape[1]
+        at = torch.arange(n, device=mask.device)
+        far = (at[:, None] - at[None, :]).abs() > self.config.window
+        blocked = far[None] | ~mask[:, None, :]  # batch x query chunk x key chunk
+        blocked = blocked & ~torch.eye(n, dtype=torch.bool, device=mask.device)
+        return blocked.repeat_interleave(self.config.heads, dim=0)
 
     @jaxtyped(typechecker=beartype)
     def aggregate(

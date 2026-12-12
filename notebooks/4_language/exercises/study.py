@@ -33,20 +33,22 @@ from hpo.search import Choice, Config, Float, Int, Space  # noqa: F401  (Float: 
 
 # What is your study called? Your first name, a dash, and what it studies, in lowercase
 # letters, digits and dashes: "sam-attention-on-few-opinions".
-STUDY = "paul-8-search-densexattentionxconv"
+STUDY = "paul-9-heads-window-attention-search"
 
 # What does your study investigate, in a few words of your own? `builds_on` names the
 # idea yours starts from: the exercise as handed out (below), or an idea of the class by
 # its name as `make dashboard LESSON=4` shows it: builds_on="blissful-bee-18".
 IDEA = Idea.of(
-    "adding complexity to study 7's results will get higher macro F1",
+    "using multi headed attention and adding masking",
     builds_on="rubbery-chameleon-04",
 )
 
 # What do you expect? One line, written before you run. A guess is enough, and so is
 # "I do not know yet, I want to see it". It is stored with the study and never checked:
 # it is there so the result can surprise you.
-EXPECTS = "higher F1 as complexity increases"
+EXPECTS = (
+    "I do not know yet what the number of heads and a window mask do, I want to see it"
+)
 
 # Which metric does the search maximise? "macro_f1", the mean F1 over the 13 issue
 # areas, so a small area counts as much as a large one; or "accuracy". Every run logs
@@ -66,29 +68,24 @@ SPACE = Space(
         "dataset": "scotus",
         "share": 1.0,  # study 5: more data is better
         "max_chunks": 234,
-        "width": Choice(
-            [32, 64, 512]
-        ),  # narrow cards where blocks are cheap; 512 is study 7's winner
+        "width": 64,  # attention costs 17,550 parameters here; every head count divides it
         "ends": False,  # study 6: every chunk reads best
         "ends_k": 1,  # not used without ends
-        "projection": Choice(
-            ["random", "first"]
-        ),  # dice scores best, first costs fewest FLOPs
-        "heads": 4,
-        "conv": Choice([False, True]),  # each page reads its neighbours
+        "projection": "random",  # study 7: the dice squeezer scored best
+        "heads": Choice([1, 2, 4, 8]),  # ways of looking, each on width / heads numbers
+        "window": Choice([0, 1, 2, 4]),  # a page sees pages this far away; 0: all
+        "conv": False,
         "conv_kernel": 3,
         "conv_stride": 1,
         "conv_depth": 1,
         "moe": False,  # study 4: the mixture of experts added nothing
         "n_experts": 4,
         "expert_width": 32,
-        "attention": Choice([False, True]),  # every page looks at every other page
+        "attention": True,  # the stage this study looks into
         "aggregate": "weighted",
         "regex": False,
-        "dense": Choice(
-            [False, True]
-        ),  # a hidden layer with GELU before the classifier
-        "dropout": 0.0,  # of `dense`: kept off, to change one thing at a time
+        "dense": False,
+        "dropout": 0.0,  # of `dense`, which is off
         "chunk_dropout": 0.3,  # study 5's winner
         "lr": 1e-3,  # study 7: best at width 512
         "epochs": EPOCHS,  # until patience stops a run, as the baseline
@@ -96,7 +93,7 @@ SPACE = Space(
 )
 
 # How many minutes do you give this study, on this machine?
-MINUTES = 120
+MINUTES = 60
 
 
 class Grid(optuna.samplers.BaseSampler):
@@ -129,16 +126,11 @@ class Grid(optuna.samplers.BaseSampler):
         return combo[self.names.index(param_name)]
 
 
-# The grid of the search: the squeezer (dice or first) x the width of its card x each
-# block on or off, 48 settings.
-# Blocks cost about width x width parameters: at width 32 every combination stays under
-# the baseline's 13,325, at 512 every block goes far over it.
+# The grid of the search: the heads of the attention x the window of its mask, 16
+# settings. The heads add no parameters: they split the 64 numbers of a page.
 GRID = {
-    "projection": ["random", "first"],
-    "width": [32, 64, 512],
-    "dense": [False, True],
-    "attention": [False, True],
-    "conv": [False, True],
+    "heads": [1, 2, 4, 8],
+    "window": [0, 1, 2, 4],
 }
 
 logger.remove()
