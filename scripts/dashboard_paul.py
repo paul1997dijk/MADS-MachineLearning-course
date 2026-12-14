@@ -997,15 +997,15 @@ function renderTokens() {
   const sum = k => TK.days.reduce((a, d) => a + d[k], 0);
   const hours = LAP.days.reduce((a, d) => a + d.hours, 0);
   const range = mode => `range ${MEASURE[mode].fmt(total(mode, "low"))} to ${MEASURE[mode].fmt(total(mode, "high"))}`;
-  const tile = (mode, label, value, note, extra = "") => `<button class="card tile" data-m="${mode}" aria-pressed="${tkMode === mode}"${extra}>
-    <div class="k">${label}</div><div class="big">${value}</div><div class="k">${note}</div></button>`;
+  // the totals only show; the buttons above the plot choose what it plots
+  const tile = (mode, label, value, note, extra = "") => `<div class="card tile" data-m="${mode}"${extra}>
+    <div class="k">${label}</div><div class="big">${value}</div><div class="k">${note}</div></div>`;
   const hhTok = total("energy") / HH_WH, hhLap = total("laptop") / HH_WH;
   $("#main").innerHTML = `
-    <style>.tile{margin:0;padding:12px 14px;text-align:left;font:inherit;color:inherit;cursor:pointer}
-      .tile[aria-pressed="true"]{border-color:var(--focus);box-shadow:0 0 0 1px var(--focus)}
+    <style>.tile{margin:0;padding:12px 14px}
       .tile .big{font-size:22px;font-weight:600;font-variant-numeric:tabular-nums}
       .tile.hh .big{font-size:34px}</style>
-    <p class="hint" style="margin:0 0 8px">Totals: ${sum("replies").toLocaleString("en-US")} replies in ${TK.sessions} conversations (${TK.days.length ? TK.days[0].day + " to " + TK.days.at(-1).day : "none"}) and ${hours.toFixed(1)} hours of study trials on your laptop. Click a total to plot it.</p>
+    <p class="hint" style="margin:0 0 8px">Totals: ${sum("replies").toLocaleString("en-US")} replies in ${TK.sessions} conversations (${TK.days.length ? TK.days[0].day + " to " + TK.days.at(-1).day : "none"}) and ${hours.toFixed(1)} hours of study trials on your laptop.</p>
     <div id="tiles" style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin-bottom:18px">
       ${tile("households", "Dutch household days of electricity", fmtHh(hhTok + hhLap),
         `tokens ${fmtHh(hhTok)} (range ${fmtHh(total("energy", "low") / HH_WH)}–${fmtHh(total("energy", "high") / HH_WH)}) + studies ${fmtHh(hhLap)} · one day = ${TK.household_kwh.toFixed(2)} kWh`, ' class="card tile hh"')}
@@ -1053,12 +1053,11 @@ function renderTokens() {
   const chips = () => { const K = MEASURE[tkMode].kinds; $("#tkchips").innerHTML = Object.keys(K).length < 2 ? "" : Object.entries(K).map(([k, v]) =>
     `<button class="chip" data-k="${k}" aria-pressed="${!tkHidden.has(k)}"><span style="background:${v.color};width:9px;height:9px;border-radius:50%;display:inline-block;margin-right:5px"></span>${esc(v.name)}</button>`).join(""); };
   const setMode = m => { tkMode = m;
-    for (const x of document.querySelectorAll("#tkseg button, #tiles .tile")) x.setAttribute("aria-pressed", x.dataset.m === m);
+    for (const x of document.querySelectorAll("#tkseg button")) x.setAttribute("aria-pressed", x.dataset.m === m);
     title(); chips(); drawTokens(); };
   $("#tkchips").onclick = e => { const b = e.target.closest(".chip"); if (!b) return; const k = b.dataset.k;
     tkHidden.has(k) ? tkHidden.delete(k) : tkHidden.add(k); chips(); drawTokens(); };
   $("#tkseg").onclick = e => { const b = e.target.closest("button"); if (b) setMode(b.dataset.m); };
-  $("#tiles").onclick = e => { const b = e.target.closest(".tile"); if (b) setMode(b.dataset.m); };
   $("#tkcum").onclick = e => { const b = e.target.closest("button"); if (!b) return; tkCum = b.dataset.c === "1";
     for (const x of $("#tkcum").children) x.setAttribute("aria-pressed", x === b); title(); drawTokens(); };
   title(); chips(); drawTokens();
