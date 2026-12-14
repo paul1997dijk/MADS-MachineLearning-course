@@ -18,36 +18,46 @@ what lesson 4 gives it.
 import itertools
 import random
 import sys
+from dataclasses import dataclass
 from pathlib import Path
 from typing import cast
 
 import designs  # ty: ignore[import-not-found]  (a script's own folder is on sys.path)
 import optuna
+import torch
 from designs import DESIGN  # ty: ignore[import-not-found]
-from harness import EPOCHS, HARNESS, Opinions  # ty: ignore[import-not-found]
+from harness import (  # ty: ignore[import-not-found]
+    EPOCHS,
+    Lesson4,
+    Opinions,
+    Patience,
+    Settled,
+)
 from loguru import logger
 from torch import nn
+from torch.optim.lr_scheduler import ExponentialLR
 
 from hpo.exercise import Data, Exercise, Questions
+from hpo.measure import Fit, OnEpoch, Training
 from hpo.record import Idea
 from hpo.search import Choice, Config, Float, Int, Space  # noqa: F401  (Float: a range)
 
 # What is your study called? Your first name, a dash, and what it studies, in lowercase
 # letters, digits and dashes: "sam-attention-on-few-opinions".
-STUDY = "paul-11-squeeze-neighbours-handicap"
+STUDY = "paul-12-first-squeezer-lrdecay"
 
 # What does your study investigate, in a few words of your own? `builds_on` names the
 # idea yours starts from: the exercise as handed out (below), or an idea of the class by
 # its name as `make dashboard LESSON=4` shows it: builds_on="blissful-bee-18".
 IDEA = Idea.of(
-    "the squeeze to help reduce parameters and flops while keeping the macro F1",
-    builds_on="giggly-grasshopper-94",
+    "adding lr decay to the first squeezers help fight the problem with slow learning",
+    builds_on="rubbery-chameleon-04",
 )
 
 # What do you expect? One line, written before you run. A guess is enough, and so is
 # "I do not know yet, I want to see it". It is stored with the study and never checked:
 # it is there so the result can surprise you.
-EXPECTS = "im expecting the first squeeze to help and dice squeeze not"
+EXPECTS = "higher accuracy for around the same FLOPS"
 
 # Which metric does the search maximise? "macro_f1", the mean F1 over the 13 issue
 # areas, so a small area counts as much as a large one; or "accuracy". Every run logs
@@ -67,12 +77,10 @@ SPACE = Space(
         "dataset": "scotus",
         "share": 1.0,  # study 5: more data is better
         "max_chunks": 234,
-        "width": 512,  # study 7's winner: dice at width 512, no blocks
+        "width": Choice([64, 128, 256, 512]),  # first: 3,968 to 31,744 FLOPs
         "ends": False,  # study 6: every chunk reads best
         "ends_k": 1,  # not used without ends
-        "projection": Choice(
-            ["random", "first"]
-        ),  # dice: 19M FLOPs, first: almost none
+        "projection": "first",  # study 7: the squeezer below 50K FLOPs
         "heads": 4,
         "window": 0,
         "conv": False,
@@ -88,18 +96,17 @@ SPACE = Space(
         "dense": False,
         "dropout": 0.0,  # of `dense`, which is off
         "chunk_dropout": 0.3,  # study 5's winner
-        "lr": 1e-3,  # study 7: best at width 512
+        "lr": 1e-2,  # the start; study 7: fastest, best at 64 and 512
+        "decay": Choice([1.0, 0.95, 0.9, 0.8]),  # lr x decay every epoch; 1.0: none
         "epochs": EPOCHS,  # until patience stops a run, as the baseline
-        "neighbours": Choice(
-            [False, True]
-        ),  # the votes of the nearest training opinions
+        "neighbours": False,  # they cost 8.2M FLOPs, far over the budget
         "k": 5,  # study 10: k = 5 scored best
-        "handicap": Choice([0.0, 1.0]),  # pushes areas 4, 6, 9, 10 while training
+        "handicap": 0.0,  # study 11: it hurt with the first squeezer
     }
 )
 
 # How many minutes do you give this study, on this machine?
-MINUTES = 60
+MINUTES = 120
 
 
 class Grid(optuna.samplers.BaseSampler):
@@ -132,13 +139,58 @@ class Grid(optuna.samplers.BaseSampler):
         return combo[self.names.index(param_name)]
 
 
-# The grid of the search: the squeezer (dice or first) x the neighbours off or on (k = 5)
-# x the handicap on areas 4, 6, 9 and 10 off or on, 8 settings.
+# The grid of the search: the width of the first squeezer x the decay of the learning
+# rate, 16 settings. Decay 1.0 is study 7's lr 0.01, the control.
 GRID = {
-    "projection": ["random", "first"],
-    "neighbours": [False, True],
-    "handicap": [0.0, 1.0],
+    "width": [64, 128, 256, 512],
+    "decay": [1.0, 0.95, 0.9, 0.8],
 }
+
+
+@dataclass
+class Scheduled(Lesson4):
+    """Lesson 4's harness with a learning rate that shrinks every epoch: `decay`, the
+    factor of an exponential schedule (1.0 keeps it constant, as the baseline trains).
+    The scheduler only changes how the model learns: it adds no FLOPs to a prediction."""
+
+    trainer: frozenset[str] = Lesson4.trainer | {"decay"}
+
+    def fit(
+        self,
+        model: nn.Module,
+        data: Data,
+        config: Config,
+        on_epoch: OnEpoch | None = None,
+    ) -> Fit:
+        """Train `model` until its validation macro F1 settles, and keep its best
+        epoch; the learning rate times `decay` after every epoch."""
+        patience = Patience(model, self.patience)
+
+        def watch(epoch: int, fit: Fit) -> None:
+            if on_epoch is not None:
+                on_epoch(epoch, fit)
+            if patience.see(epoch, fit):
+                raise Settled
+
+        decay = float(config.get("decay", 1.0))
+        training = Training(
+            lr=float(config.get("lr", 1e-3)),
+            epochs=int(config.get("epochs", EPOCHS)),
+            logdir=self.store.logdir(),
+            optimizer=torch.optim.AdamW,
+            device="cpu",
+            scheduler=(lambda opt: ExponentialLR(opt, gamma=decay))
+            if decay < 1
+            else None,
+        )
+        try:
+            training.fit(model, data.train, data.test, data.classes, watch)
+        except Settled:
+            pass
+        return patience.kept()
+
+
+HARNESS = Scheduled()
 
 logger.remove()
 logger.add(sys.stderr, level="WARNING")
