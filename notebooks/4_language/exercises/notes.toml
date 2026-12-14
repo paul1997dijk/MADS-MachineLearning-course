@@ -1,0 +1,173 @@
+# The why questions of my studies of this lesson, with their answers: the tab "Notes" of
+# my dashboard (scripts/dashboard_paul.py). One table per study name, a list of notes.
+# sure: "sure" (my runs show it), "fairly sure" (my runs support it), "plausible" (a
+# hypothesis, not tested on its own), "open" (no answer yet).
+# mine: my own explanation, in my words (from lesson 5 on, before the next design);
+# predicted: what I expected before the study ran.
+
+[["paul-1-kernel-grid-search".notes]]
+q = "Why does stride 2 lose more macro F1 the deeper the conv goes, while stride 1 stays flat?"
+a = "Every stride-2 block halves the number of chunks. A typical opinion has about 18 chunks, so after 3 halvings 2 or 3 are left, and after 5 hardly anything: what made the opinion particular is averaged away before the classifier. Stride 1 keeps every chunk, so depth adds layers without throwing chunks away. At depth 1 both strides are about equal (one halving costs little)."
+sure = "fairly sure"
+mine = "Too much information is lost for the conv with stride 2."
+
+[["paul-1-kernel-grid-search".notes]]
+q = "Why did the conv not clearly beat the baseline (+1.2 points)?"
+a = "+1.2 is within the spread between runs (about 0.017), so it can be chance. And the bet of a conv, that neighbouring chunks belong together, adds little here: bge has already read the text within every chunk, and the label belongs to the whole opinion, not to a local pattern of chunks."
+sure = "fairly sure"
+mine = "It could simply be chance."
+
+[["paul-2-more-chunks-conv-stride-1".notes]]
+q = "Why did the winner rerun below the baseline (0.606 against 0.660)?"
+a = "Two reasons. The 8-epoch cap stopped every run before its best: in study 1 macro F1 peaked around epoch 12, later than the lowest validation loss (6-9). And the axis of more chunks was nearly empty: opinions have about 18 chunks, so 64, 128 or 234 chunks read almost the same text (17-18 on average)."
+sure = "sure"
+
+[["paul-3-width-regex-aggregate-search".notes]]
+q = "Why is width 64 so much better than 16 (+8.7)?"
+a = "16 numbers per chunk is a bottleneck: the squeeze from 1024 to 16 throws away information that no later layer can get back. The same lesson came back in studies 4, 6, 7 and 13: width is the biggest knob."
+sure = "sure"
+
+[["paul-3-width-regex-aggregate-search".notes]]
+q = "Why does the weighted aggregate beat the plain mean (+2.1)?"
+a = "Not every page says as much about the area: the formal first page and the boilerplate say little, the reasoning in the middle says a lot. A learned query scores every page and lets the telling ones count more (attention pooling, as in Hierarchical Attention Networks, Yang et al. 2016)."
+sure = "fairly sure"
+mine = "Weighted does add something, but the regex not."
+
+[["paul-3-width-regex-aggregate-search".notes]]
+q = "Why did regex make it worse (-1.1, lower in all 8 pairs)?"
+a = "Redundant and noisy. bge has already read the words the 58 patterns look for, so they add little new; and as 58 standardised numbers, a rare pattern that happens to occur becomes a large value, a coincidence the model can learn from 4,000 opinions that does not generalise (overfitting)."
+sure = "plausible"
+
+[["paul-3-width-regex-aggregate-search".notes]]
+q = "Why does the conv help at width 16 but hurt at width 64?"
+a = "At width 16 the model is too small: the conv adds capacity and lets neighbouring chunks share their few numbers. At width 64 there is enough capacity already, and the conv's extra parameters (67k to 191k) mostly give more room to overfit on 4,000 opinions."
+sure = "plausible"
+
+[["paul-4-mixed-experts-search".notes]]
+q = "Why does the mixture of experts add nothing, and why does the number of experts not matter?"
+a = "If 2, 4 or 8 experts score the same, the router most likely sends (almost) every opinion to the same expert, so the extra experts never train (router collapse; usage was not logged, so this is not checked). 4,000 opinions are also too few to train several specialists. Four studies all landing near 0.66 hints that the limit is in the input, not in the head."
+sure = "plausible"
+mine = "It looks like a mixture of experts is not the solution for this problem."
+
+[["paul-5-share-dropout-search".notes]]
+q = "Why does macro F1 keep rising from 50% to 100% of the data (+3.1)?"
+a = "The model has not yet seen enough examples of every area: more opinions still teach it something new, so data is (one of) the limits. The learning curve has not flattened."
+sure = "sure"
+
+[["paul-5-share-dropout-search".notes]]
+q = "Why does dropout help most at shares of 10-25%, and hardly at 100%?"
+a = "Dropout is a brake against overfitting, and a model overfits most when it has few examples. With all the data the gap between train and validation is smaller, so there is less for the brake to do."
+sure = "fairly sure"
+mine = "All share values overfitted, but with more data the overfitting became less."
+
+[["paul-6-squeezers-front-last-page".notes]]
+q = "Why do random and first (910 parameters) fall far below the learned squeezer at width 64?"
+a = "They underfit: train loss equals validation loss (about 1.0). A learned projection chooses the 64 directions that tell the areas apart; random and first get 64 directions that were not chosen for this task, and 64 is too few to carry enough by chance."
+sure = "sure"
+mine = "Learned overfitted, the other squeezers did not."
+
+[["paul-6-squeezers-front-last-page".notes]]
+q = "Why do these models reach accuracy 0.67 but macro F1 only 0.5?"
+a = "They predict the big areas well (F1 0.7-0.8) and the small ones hardly at all (area 4: 0.07, area 6: 0.00). Accuracy counts opinions, so the big areas dominate it; macro F1 counts every area once, so the failed small areas pull it down."
+sure = "sure"
+
+[["paul-6-squeezers-front-last-page".notes]]
+q = "Why does first train for so many epochs (76)?"
+a = "Its numbers are small (about 0.031 against 0.124 after the random projection), so every step moves the scores only a little and learning is slow; patience stops a run only after 10 epochs without improvement, and a slow learner keeps improving a little for a long time."
+sure = "sure"
+
+[["paul-6-squeezers-front-last-page".notes]]
+q = "Why are 4 + 4 end pages almost as good as all pages, and 1 + 1 clearly worse?"
+a = "An opinion of about 14 pages says much of its area several times over, so 8 pages carry most of it (with 44% of the FLOPs). With only the first and last page, the model sees mostly the formal opening and the disposition, which look alike for every area."
+sure = "fairly sure"
+
+[["paul-7-smallsqueeze-width-lr-search".notes]]
+q = "Why does wider squeezing help so much (+7, +3, +3 points per doubling)?"
+a = "More numbers per page keep more of bge's information. For random this is Johnson-Lindenstrauss: the error of a random projection shrinks as the width grows. For first, more of bge's numbers simply come along. The gain shrinks per doubling: the first numbers bring the most."
+sure = "sure"
+
+[["paul-7-smallsqueeze-width-lr-search".notes]]
+q = "Why does a high learning rate help a narrow model but hurt a wide one?"
+a = "AdamW moves every weight by about the same amount per step (about lr), whatever the width. A score is a sum over width weights, so the same lr moves the scores of a wide model much further: it overshoots. You saw it: at lr 0.01 the validation loss rises after epoch 5 (study 7), and without decay the best epoch at width 512 is 6, with decay 12-15 (study 12). A narrow model takes small steps and is glad of a big lr. This is why muP scales the lr down with width (Yang et al. 2022)."
+sure = "fairly sure"
+
+[["paul-7-smallsqueeze-width-lr-search".notes]]
+q = "Why did trial 80 score 0.680, more than its setting's mean?"
+a = "The winner's curse: the best of many noisy runs is always partly luck, so its rerun falls back towards the mean of its setting. It happened in studies 2, 3, 4, 7 and 8; read means, not maxima."
+sure = "sure"
+
+[["paul-8-search-densexattentionxconv".notes]]
+q = "Why do narrow cards with every block (conv, attention, dense) not catch up with a wide card without blocks?"
+a = "What the squeeze throws away, no later layer can get back: every block only works on the numbers it is given. Blocks can mix and reweigh what is there, not recover what was dropped (in information theory: the data processing inequality)."
+sure = "fairly sure"
+
+[["paul-8-search-densexattentionxconv".notes]]
+q = "Why did the best run (0.698) rerun at 0.674?"
+a = "The winner's curse again: the best of 17 noisy runs was partly luck."
+sure = "sure"
+
+[["paul-9-heads-window-attention-search".notes]]
+q = "Why did every setting land at 0.53-0.575, below the baseline, with no effect of heads or window?"
+a = "The base was width 64 with the dice squeezer, which already sat at about 0.55 in study 7: that bottleneck sets the ceiling, whatever the attention does after it. And attention across about 18 page cards has little to add: bge already attended within every page, the label belongs to the whole opinion, and 4,000 opinions are few to learn which pages should look at which. More heads split 64 numbers into even smaller pieces."
+sure = "fairly sure"
+
+[["paul-10-neighbours-handicap-search".notes]]
+q = "Why do the neighbours plus the model beat each alone (+1.7)?"
+a = "They make different mistakes. The linear model draws one straight border through card space; the neighbours remember specific opinions (the same statute, the same kind of case), local knowledge that a straight border cannot hold. The classifier learns when to trust the votes. Two models with different errors make fewer together (an ensemble; stacking, Wolpert 1992)."
+sure = "fairly sure"
+
+[["paul-10-neighbours-handicap-search".notes]]
+q = "Why did the handicap raise area 4 (F1 0.41 to 0.56) but not macro F1?"
+a = "It does not make the border sharper, it moves it towards areas 4, 6, 9 and 10. What those areas gain, their neighbours lose: area 8 fell from 91 to 81 correct. Zero-sum."
+sure = "sure"
+
+[["paul-10-neighbours-handicap-search".notes]]
+q = "Why does a large k hurt macro F1 much more than accuracy (kNN test)?"
+a = "With many neighbours, most come from the big areas, simply because there are so many of them: area 6 (27 opinions) never gets a majority among 50 neighbours. The small areas are hardly predicted any more (F1 near 0, each 1/13 of macro F1), while accuracy hardly notices, as they are rare in validation too."
+sure = "sure"
+
+[["paul-10-neighbours-handicap-search".notes]]
+q = "What would a model need to tell area 8 (Economic Activity) from area 9 (Judicial Power)?"
+a = "The area is set by the legal question, not the topic. Many Judicial Power cases ask about jurisdiction, standing or procedure inside an economic dispute: the opinion talks at length about the business and in a few passages about the question. The mean of the pages describes the topic, so those passages vanish. It needs a way to let one strong passage count: max-like pooling (smooth max), attention that can find a passage, or patterns for jurisdiction, standing, certiorari."
+sure = "plausible"
+
+[["paul-11-squeeze-neighbours-handicap".notes]]
+q = "Why did dice beat first (0.680 against 0.649), against my expectation?"
+a = "Dice mixes all 1024 numbers into each of its outputs, so every output carries a bit of everything bge knows; first keeps an arbitrary half and drops the rest entirely. At the same width the mix keeps more. It pays for it in FLOPs: about 19M against 32k."
+sure = "fairly sure"
+
+[["paul-11-squeeze-neighbours-handicap".notes]]
+q = "Why does the handicap help with dice + neighbours but hurt with first?"
+a = "Moving the border pays only when the model ranks well: the right area was a close second, and the shift turns near-misses into hits. With dice + neighbours the ranking is good (+1.6). With first the model underfits and its scores for those areas are noisy, so the shift mostly pushes wrong predictions into them: precision falls more than recall rises. Logit adjustment assumes a fairly calibrated model (Menon et al. 2021)."
+sure = "plausible"
+
+[["paul-12-first-squeezer-lrdecay".notes]]
+q = "Why does lr decay hurt the narrow models (width 64 at decay 0.8: 0.427 against 0.558)?"
+a = "With decay 0.8 the lr is 10 times smaller after 10 epochs and 100 times after 20: the model freezes before it has learned. Those runs stop at a train loss of about 1.07 with the validation loss still falling. The narrow models were not slow learners: they underfit through too little width, which no schedule can fix."
+sure = "sure"
+
+[["paul-12-first-squeezer-lrdecay".notes]]
+q = "Why does decay help a little at width 512 (0.668 against 0.659)?"
+a = "At width 512 an lr of 0.01 is too large (see study 7): without decay the best epoch is 6, after which it overshoots. Decay brakes it, the best epoch moves to 12-15, and train and validation loss both end lower. Decay is a brake for a model that learns too fast, not a push for a slow one."
+sure = "fairly sure"
+
+[["paul-13-smarttruncation-hash-page-squeezer".notes]]
+q = "Why does best beat first by 3 points at widths 64 and 128, but hardly at 256 and 512?"
+a = "Diminishing returns. With 64 numbers, which 64 matters enormously: best takes those that separate the areas, first arbitrary ones. With 512 numbers you have half of everything, and bge spreads its information redundantly over many numbers, so 512 arbitrary ones already hold most of it (first 512 contains 251 of best's 512). The F-test also judges every number on its own, so at high widths it adds numbers that say the same as ones it already has."
+sure = "fairly sure"
+
+[["paul-13-smarttruncation-hash-page-squeezer".notes]]
+q = "Why does hash do no better than first, while dice (a dense random mix) did beat first in study 11?"
+a = "Hash puts every number into one bucket, so a bucket is the sum of 1024/width numbers (16 at width 64) with random signs: the telling numbers are drowned by the others in their bucket, and a few very large bge numbers (rogue dimensions, Timkey & van Schijndel 2021) dominate whatever bucket they land in. Dice spreads every number over every output with small weights, which keeps distances more evenly."
+sure = "plausible"
+
+[["paul-13-smarttruncation-hash-page-squeezer".notes]]
+q = "Why do 6 middle pages cost about 5 points, when the page test showed the middle pages are the most telling?"
+a = "The page test measured accuracy, on long opinions (12 pages or more), page by page: the middle says most about the big areas. Macro F1 also needs the small and overlapping areas, which hang on particular passages that can stand anywhere (see the note on areas 8 and 9). 6 of about 14 pages drops more than half of those chances. And the saving was small, because the classifier, not the pages, takes most of the FLOPs."
+sure = "plausible"
+
+[["paul-14-similar-neighbours-squeeze".notes]]
+q = "Is the gain from the neighbours smaller at width 64 than at 512?"
+a = "Not run yet. Two forces: the votes are better with more numbers to compare on (my expectation), but a weak 64-wide model has more room for a second opinion. Read it as on minus off per width."
+sure = "open"
+predicted = "I expect the gain to be smaller at 64: similarity has more information at higher widths."

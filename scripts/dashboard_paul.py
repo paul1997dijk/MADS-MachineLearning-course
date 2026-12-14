@@ -15,7 +15,8 @@ Visualisations tab and the first study stands "My focus": the studies that matte
 to me, as `focus.toml` in the lesson's exercises folder tells them (what a study
 researches, how I got there, its design stage by stage with why each part works and the
 literature behind it, what it found), with a heatmap of its runs. Then "Studies": one tab
-with a dropdown to pick the study. Last "Token/energy usage": the tokens of my
+with a dropdown to pick the study. "Notes": the why questions of every study, with their
+answers, how sure each is, and my own explanation, from `notes.toml` beside `focus.toml`. Last "Token/energy usage": the tokens of my
 conversations with Claude Code in this repository (read from its logs in
 `~/.claude/projects`), per day, switchable to estimates of the energy, CO2 and water they cost,
 with the totals on top; beside them the energy my laptop spent running studies, and a
@@ -249,6 +250,20 @@ def token_usage() -> dict:
         "laptop": laptop_usage(),
         "household_kwh": HOUSEHOLD_KWH_PER_DAY,
     }
+
+
+def notes(folder: Path) -> list[dict]:
+    """The why questions of my studies with their answers, as `notes.toml` in the lesson's
+    exercises folder writes them: per study name a list of notes, each a question `q`, an
+    answer `a`, how `sure` it is, and my own explanation `mine` or prediction `predicted`
+    when I gave one. Empty without it."""
+    path = folder / "notes.toml"
+    if not path.exists():
+        return []
+    return [
+        {"name": name, "notes": v.get("notes", [])}
+        for name, v in tomllib.loads(path.read_text(encoding="utf-8")).items()
+    ]
 
 
 def scores(t: optuna.trial.FrozenTrial) -> dict:
@@ -526,7 +541,8 @@ function front(points, key = "flops") {
 // ---------- tabs ----------
 const tabs = [{id: "front", title: "Front page"}, {id: "viz", title: "Visualisations"},
   ...(DATA.focus.length ? [{id: "focus", title: "My focus"}] : []),
-  {id: "studies", title: "Studies"}, {id: "tokens", title: "Token/energy usage"}];
+  {id: "studies", title: "Studies"}, ...(DATA.notes.length ? [{id: "notes", title: "Notes"}] : []),
+  {id: "tokens", title: "Token/energy usage"}];
 // a study is #s<N>, shown on the Studies tab; #studies shows the one picked last
 let picked = Math.max(0, DATA.studies.findLastIndex(s => s.runs.length));
 function route() {
@@ -537,7 +553,7 @@ function route() {
   hideTip();
   if (study != null) picked = study;
   if (known === "front") renderFront(); else if (known === "viz") renderViz(); else if (known === "focus") renderFocus();
-  else if (known === "tokens") renderTokens(); else if (DATA.studies.length) renderStudy(picked);
+  else if (known === "tokens") renderTokens(); else if (known === "notes") renderNotes(); else if (DATA.studies.length) renderStudy(picked);
   else $("#main").innerHTML = `<p class="empty-note">No studies yet.</p>`;
 }
 $("#tabs").innerHTML = tabs.map(t => `<button role="tab" data-id="${t.id}">${esc(t.title)}</button>`).join("");
@@ -955,6 +971,50 @@ function renderFocus() {
     if (el) { el.scrollIntoView({behavior: "smooth", block: "center"}); el.style.background = "color-mix(in srgb, var(--focus) 15%, transparent)"; setTimeout(() => el.style.background = "", 1600); } };
 }
 
+// ---------- notes: the why questions of my studies, with their answers ----------
+const SURE = {
+  "sure": {label: "sure: my runs show it", color: "var(--series-3)"},
+  "fairly sure": {label: "fairly sure: my runs support it", color: "var(--series-1)"},
+  "plausible": {label: "plausible: a hypothesis, not tested on its own", color: "var(--series-4)"},
+  "open": {label: "open: no answer yet", color: "var(--muted-mark)"},
+};
+const noteHidden = new Set();
+let notesMineOnly = false;
+function renderNotes() {
+  const all = DATA.notes.flatMap(s => s.notes);
+  const count = k => all.filter(n => (n.sure || "open") === k).length;
+  const mine = all.filter(n => n.mine).length;
+  const chips = Object.entries(SURE).map(([k, v]) => `<button class="chip" data-k="${k}" aria-pressed="${!noteHidden.has(k)}">
+    <span style="background:${v.color};width:9px;height:9px;border-radius:50%;display:inline-block;margin-right:5px"></span>${esc(v.label)} (${count(k)})</button>`).join("");
+  const cards = DATA.notes.map(st => {
+    const j = DATA.studies.findIndex(o => o.name === st.name);
+    const shown = st.notes.filter(n => !noteHidden.has(n.sure || "open") && (!notesMineOnly || !n.mine));
+    if (!shown.length) return "";
+    return `<section class="card"><div class="focus-head"><h2>${j < 0 ? esc(st.name) : `<a href="#s${j + 1}" style="color:inherit">${esc(DATA.studies[j].label)}</a>`}</h2>
+      <span class="k">${esc(st.name.replace(/^paul-/, ""))}</span></div>
+      ${shown.map(n => { const v = SURE[n.sure || "open"] || SURE.open; return `
+      <div class="note" style="border-left:3px solid ${v.color}">
+        <p class="nq">${esc(n.q)} <span class="tag" style="color:${v.color};border-color:${v.color}">${esc(n.sure || "open")}</span></p>
+        <p class="na">${esc(n.a)}</p>
+        ${n.predicted ? `<p class="nm"><span class="k">What I predicted:</span> “${esc(n.predicted)}”</p>` : ""}
+        <p class="nm">${n.mine ? `<span class="k">My explanation:</span> “${esc(n.mine)}”` : `<span class="k">My explanation: not yet in my own words.</span>`}</p>
+      </div>`; }).join("")}</section>`;
+  }).join("");
+  $("#main").innerHTML = `
+    <style>.note{padding:6px 0 6px 12px;margin:10px 0 14px}.note p{margin:0 0 6px}.nq{font-weight:600}
+      .na{color:var(--text-primary)}.nm{font-size:13px}</style>
+    <section class="card">
+      <h2>Why my studies came out as they did</h2>
+      <p class="hint">${all.length} questions over ${DATA.notes.length} studies; ${mine} of them also have my own explanation. The colour says how sure the answer is. From lesson 5 on, I explain every study in my own words before the next one is designed.</p>
+      <div class="chips" id="notechips">${chips}</div>
+      <label class="k"><input type="checkbox" id="notesmine" ${notesMineOnly ? "checked" : ""}> only the questions I have not explained in my own words yet</label>
+    </section>
+    ${cards || `<p class="empty-note">No questions match.</p>`}`;
+  $("#notechips").onclick = e => { const b = e.target.closest(".chip"); if (!b) return; const k = b.dataset.k;
+    noteHidden.has(k) ? noteHidden.delete(k) : noteHidden.add(k); renderNotes(); };
+  $("#notesmine").onchange = e => { notesMineOnly = e.target.checked; renderNotes(); };
+}
+
 // ---------- token/energy usage ----------
 const TK = DATA.tokens, LAP = TK.laptop || {days: [], lessons: {}, watts: 50};
 const KIND = {
@@ -1214,6 +1274,7 @@ def main() -> None:
         "studies": studies(args.lesson, folder),
         "refs": references(args.lesson),
         "focus": focus(folder),
+        "notes": notes(folder),
         "tokens": token_usage(),
     }
     out = args.out or Path(f"artefacts/dashboard/lesson{args.lesson}.html")
