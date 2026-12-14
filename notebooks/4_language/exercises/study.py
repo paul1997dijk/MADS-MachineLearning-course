@@ -57,7 +57,7 @@ IDEA = Idea.of(
 # What do you expect? One line, written before you run. A guess is enough, and so is
 # "I do not know yet, I want to see it". It is stored with the study and never checked:
 # it is there so the result can surprise you.
-EXPECTS = "higher accuracy for around the same FLOPS"
+EXPECTS = "higher macro F1 for around the same FLOPS"
 
 # Which metric does the search maximise? "macro_f1", the mean F1 over the 13 issue
 # areas, so a small area counts as much as a large one; or "accuracy". Every run logs
