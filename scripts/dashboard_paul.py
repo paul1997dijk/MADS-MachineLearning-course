@@ -10,7 +10,11 @@ macro F1 (lesson 4 on), a toggle switches both between validation accuracy and m
 tab with its idea, its expectation, its five best runs and its design, switchable
 between the drawing in words (`model-<study>.html`, a diagram of the diagram kit of
 `pages/huiswerk/diagram-kit.html`) and as formulas
-(`model-<study>-math.svg`), both written by `draw_page_paul.py`.
+(`model-<study>-math.svg`), both written by `draw_page_paul.py`. Between the
+Visualisations tab and the first study stands "My focus": the studies that matter most
+to me, as `focus.toml` in the lesson's exercises folder tells them (what a study
+researches, how I got there, its design stage by stage with why each part works and the
+literature behind it, what it found), with a heatmap of its runs.
 
 The page is written to `artefacts/dashboard/lesson<N>.html` (ignored by git), one file
 with everything inside, so it opens in any browser without a server.
@@ -121,6 +125,19 @@ def inspirations(folder: Path) -> dict[str, dict]:
         name: {k: str(v.get(k, "")) for k in ("source", "text", "changed", "showed")}
         for name, v in tomllib.loads(path.read_text(encoding="utf-8")).items()
     }
+
+
+def focus(folder: Path) -> list[dict]:
+    """The studies that matter most to me, as `focus.toml` in the lesson's exercises
+    folder writes them up: per study name its question, the road to it, its design, its
+    findings and its references. Empty without it."""
+    path = folder / "focus.toml"
+    if not path.exists():
+        return []
+    return [
+        {"name": name, **v}
+        for name, v in tomllib.loads(path.read_text(encoding="utf-8")).items()
+    ]
 
 
 def scores(t: optuna.trial.FrozenTrial) -> dict:
@@ -328,6 +345,22 @@ td.num, th.num { text-align: right; }
 .row2 { display: grid; grid-template-columns: 1fr; gap: 18px; }
 .drawing .kit-drawing h4, .drawing .kit-idea { display: none; }
 .drawing .kit-note { font-size: 12px; color: var(--text-secondary); }
+.focus-head { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
+.road { list-style: none; margin: 0; padding: 0; border-left: 2px solid var(--line); }
+.road li { position: relative; padding: 0 0 12px 18px; }
+.road li::before { content: ""; position: absolute; left: -6px; top: 6px; width: 10px; height: 10px;
+  border-radius: 50%; background: var(--surface-1); border: 2px solid var(--muted-mark); }
+.road li.here::before { background: var(--focus); border-color: var(--focus); }
+.road a { color: var(--text-primary); font-weight: 600; }
+.stages td { vertical-align: top; font-size: 13px; padding-right: 14px; }
+.stages td:first-child { font-weight: 600; white-space: nowrap; }
+.stages td.shape { white-space: nowrap; font-variant-numeric: tabular-nums; color: var(--text-secondary); }
+.stages td.why { color: var(--text-primary); }
+.ref { color: var(--focus); text-decoration: none; font-size: 11px; vertical-align: super; }
+.refs { padding-left: 22px; font-size: 13px; } .refs li { margin-bottom: 4px; }
+.refs a { color: var(--focus); word-break: break-all; }
+.findings li { margin-bottom: 8px; }
+.quote { border-left: 3px solid var(--focus); padding: 4px 12px; margin: 10px 0 0; color: var(--text-secondary); }
 </style>
 __KIT__
 </head>
@@ -380,13 +413,14 @@ function front(points, key = "flops") {
 }
 
 // ---------- tabs ----------
-const tabs = [{id: "front", title: "Front page"}, {id: "viz", title: "Visualisations"}, ...DATA.studies.map((s, i) => ({id: "s" + (i+1), title: s.label}))];
+const tabs = [{id: "front", title: "Front page"}, {id: "viz", title: "Visualisations"},
+  ...(DATA.focus.length ? [{id: "focus", title: "My focus"}] : []), ...DATA.studies.map((s, i) => ({id: "s" + (i+1), title: s.label}))];
 function route() {
   const id = (location.hash || "#front").slice(1);
   const known = tabs.some(t => t.id === id) ? id : "front";
   for (const b of document.querySelectorAll("nav button")) b.setAttribute("aria-selected", b.dataset.id === known);
   hideTip();
-  if (known === "front") renderFront(); else if (known === "viz") renderViz(); else renderStudy(+known.slice(1) - 1);
+  if (known === "front") renderFront(); else if (known === "viz") renderViz(); else if (known === "focus") renderFocus(); else renderStudy(+known.slice(1) - 1);
 }
 $("#tabs").innerHTML = tabs.map(t => `<button role="tab" data-id="${t.id}">${esc(t.title)}</button>`).join("");
 $("#tabs").addEventListener("click", e => { const b = e.target.closest("button"); if (b) location.hash = b.dataset.id; });
@@ -728,6 +762,79 @@ function drawCurves() {
     const l = b.dataset.l; hidden.has(l) ? hidden.delete(l) : hidden.add(l); drawCurves(); };
 }
 
+// ---------- my focus: the studies that matter most to me ----------
+// [n] in a text links to the n-th reference of that study
+const cites = (t, k) => String(t ?? "").replace(/\[(\d+(?:\s*,\s*\d+)*)\]/g,
+  (_, ns) => ns.split(",").map(n => `<a class="ref" href="#focus" data-ref="${k}-${n.trim()}">[${n.trim()}]</a>`).join(""));
+function focusHeat(s, k) {
+  // mean macro F1 (or accuracy) per setting: rows are every searched axis but the last, columns the last
+  // focus.toml may name them: heat = {rows = [...], cols = "..."}
+  const runs = s.runs.filter(r => (r.f1 ?? r.acc) != null);
+  if (!s.searched.length || !runs.length) return "";
+  const score = r => r.f1 ?? r.acc, metric = runs[0].f1 != null ? "macro F1" : "accuracy";
+  const want = DATA.focus[k].heat || {};
+  const col = want.cols || s.searched[s.searched.length - 1];
+  const rowAxes = want.rows || s.searched.filter(a => a !== col);
+  const vals = a => [...new Set(runs.map(r => r.set[a]))].sort((x, y) => typeof x === "number" ? x - y : String(x).localeCompare(String(y)));
+  const cols = vals(col);
+  const rowKey = r => rowAxes.map(a => r.set[a]).join(" · ");
+  const rows = [...new Map(runs.map(r => [rowKey(r), rowAxes.map(a => r.set[a])])).entries()]
+    .sort((a, b) => { for (let i = 0; i < rowAxes.length; i++) { const x = a[1][i], y = b[1][i];
+      if (x !== y) return typeof x === "number" ? x - y : String(x).localeCompare(String(y)); } return 0; });
+  const cell = new Map();
+  for (const r of runs) { const key = rowKey(r) + "|" + r.set[col]; (cell.get(key) || cell.set(key, []).get(key)).push(score(r)); }
+  const means = [...cell.values()].map(v => v.reduce((a, b) => a + b, 0) / v.length);
+  const lo = Math.min(...means), hi = Math.max(...means);
+  const base = s.best && s.best.baseline != null ? s.best.baseline : null;
+  let h = `<div class="heat" style="grid-template-columns:max-content repeat(${cols.length}, minmax(70px, 1fr))">
+    <div class="h" style="text-align:left">${esc(rowAxes.join(" · ") || "")} \\ ${esc(col)}</div>${cols.map(c => `<div class="h">${esc(c)}</div>`).join("")}`;
+  for (const [key] of rows) {
+    h += `<div class="r" style="cursor:default">${esc(key)}</div>`;
+    for (const c of cols) {
+      const v = cell.get(key + "|" + c);
+      if (!v) { h += `<div class="c empty"></div>`; continue; }
+      const m = v.reduce((a, b) => a + b, 0) / v.length;
+      const kk = hi > lo ? 1 + Math.round(6 * (m - lo) / (hi - lo)) : 4;
+      h += `<div class="c" style="background:var(--seq-${kk});color:${kk >= 4 ? "#fff" : "var(--text-primary)"}">${m.toFixed(3)}<br><span style="font-size:10px;opacity:.75">${v.length} run${v.length === 1 ? "" : "s"}</span></div>`;
+    }
+  }
+  return h + `</div><div class="legend">mean ${metric} per setting ${lo.toFixed(2)} <span class="ramp">${[1,2,3,4,5,6,7].map(k => `<span style="background:var(--seq-${k})"></span>`).join("")}</span> ${hi.toFixed(2)} · darker is better</div>`;
+}
+function renderFocus() {
+  $("#main").innerHTML = DATA.focus.map((f, k) => {
+    const i = DATA.studies.findIndex(s => s.name === f.name);
+    const s = DATA.studies[i];
+    const link = n => { const j = DATA.studies.findIndex(o => o.name === n);
+      return j < 0 ? esc(n) : `<a href="#s${j + 1}">${esc(DATA.studies[j].label)}</a>`; };
+    return `
+    <section class="card">
+      <div class="focus-head"><h2>${s ? esc(s.label) + " · " : ""}${esc(f.title || f.name)}</h2>
+        ${s ? `<a class="k" href="#s${i + 1}">${esc(f.name)}: open its tab →</a>` : `<span class="k">${esc(f.name)}</span>`}</div>
+      <p class="hint">What it researches</p>
+      <p style="margin:0">${cites(f.question, k)}</p>
+      ${f.idea_note ? `<p class="quote">${cites(f.idea_note, k)}</p>` : ""}
+    </section>
+    ${f.road ? `<section class="card"><h2>How I got there</h2>
+      <p class="hint">Each study answered a question and handed the next one its starting point.</p>
+      <ol class="road">${f.road.map(r => `<li class="${r.study === f.name ? "here" : ""}">${link(r.study)} <span class="k">${esc(r.study.replace(/^paul-/, ""))}</span><br>${cites(r.text, k)}</li>`).join("")}</ol></section>` : ""}
+    ${f.design ? `<section class="card"><h2>The design, stage by stage</h2>
+      <p class="hint">What each stage does to the shape, how it works, and why it works: the numbers in brackets are the references below.</p>
+      <table class="stages"><thead><tr><th>stage</th><th>shape</th><th>how it works</th><th>why it works</th></tr></thead><tbody>
+      ${f.design.map(d => `<tr><td>${esc(d.stage)}</td><td class="shape">${esc(d.shape)}</td><td>${cites(d.how, k)}</td><td class="why">${cites(d.why, k)}</td></tr>`).join("")}
+      </tbody></table>
+      ${s && s.words ? `<div class="drawing" style="margin-top:14px">${s.words}</div>` : ""}</section>` : ""}
+    ${s && s.runs.length ? `<section class="card"><h2>Its runs</h2>
+      <p class="hint">The mean score of every setting of the grid, with the number of runs behind it. With 3–4 runs per setting, differences under about 0.02 are noise.</p>
+      ${focusHeat(s, k)}</section>` : ""}
+    ${f.findings ? `<section class="card"><h2>What it found</h2><ul class="findings">${f.findings.map(t => `<li>${cites(t, k)}</li>`).join("")}</ul>
+      ${f.open_questions ? `<p class="hint" style="margin-top:12px">Still open</p><ul>${f.open_questions.map(t => `<li>${cites(t, k)}</li>`).join("")}</ul>` : ""}</section>` : ""}
+    ${f.refs ? `<section class="card"><h2>References</h2><ol class="refs">${f.refs.map((r, n) => `<li id="ref-${k}-${n + 1}">${esc(r.cite)}${r.url ? ` <a href="${esc(r.url)}" target="_blank" rel="noopener">${esc(r.url)}</a>` : ""}</li>`).join("")}</ol></section>` : ""}`;
+  }).join("");
+  $("#main").onclick = e => { const a = e.target.closest("a.ref"); if (!a) return;
+    e.preventDefault(); const el = document.getElementById("ref-" + a.dataset.ref);
+    if (el) { el.scrollIntoView({behavior: "smooth", block: "center"}); el.style.background = "color-mix(in srgb, var(--focus) 15%, transparent)"; setTimeout(() => el.style.background = "", 1600); } };
+}
+
 // ---------- a study's tab ----------
 let view = "words";
 const fmtVal = v => typeof v === "number" && !Number.isInteger(v)
@@ -826,6 +933,7 @@ def main() -> None:
         "lesson": args.lesson,
         "studies": studies(args.lesson, folder),
         "refs": references(args.lesson),
+        "focus": focus(folder),
     }
     out = args.out or Path(f"artefacts/dashboard/lesson{args.lesson}.html")
     out.parent.mkdir(parents=True, exist_ok=True)
