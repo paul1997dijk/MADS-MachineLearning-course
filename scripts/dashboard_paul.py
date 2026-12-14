@@ -14,7 +14,10 @@ between the drawing in words (`model-<study>.html`, a diagram of the diagram kit
 Visualisations tab and the first study stands "My focus": the studies that matter most
 to me, as `focus.toml` in the lesson's exercises folder tells them (what a study
 researches, how I got there, its design stage by stage with why each part works and the
-literature behind it, what it found), with a heatmap of its runs.
+literature behind it, what it found), with a heatmap of its runs. Then "Studies": one tab
+with a dropdown to pick the study. Last "Token/energy usage": the tokens of my
+conversations with Claude Code in this repository (read from its logs in
+`~/.claude/projects`), per day, switchable to an estimate of the energy they cost.
 
 The page is written to `artefacts/dashboard/lesson<N>.html` (ignored by git), one file
 with everything inside, so it opens in any browser without a server.
@@ -25,6 +28,7 @@ import ast
 import base64
 import html
 import json
+import re
 import tomllib
 from datetime import datetime
 from pathlib import Path
@@ -138,6 +142,68 @@ def focus(folder: Path) -> list[dict]:
         {"name": name, **v}
         for name, v in tomllib.loads(path.read_text(encoding="utf-8")).items()
     ]
+
+
+# Where Claude Code keeps the log of every conversation, one folder per repository.
+CLAUDE_LOGS = Path.home() / ".claude" / "projects"
+# The token kinds of a reply, as its `usage` names them.
+KINDS = {
+    "output": "output_tokens",
+    "input": "input_tokens",
+    "cache_write": "cache_creation_input_tokens",
+    "cache_read": "cache_read_input_tokens",
+}
+# The energy of a token is not published. Estimates for large models run from about 0.1
+# to 2 Wh per 1,000 output tokens (Epoch AI 2025; Microsoft Research 2025: median 0.31 Wh
+# per query). The other kinds are weighted to an output token by Anthropic's price list,
+# as a stand-in for their compute: input 1/5, a cache write 1.25 x input, a cache read
+# 0.1 x input.
+WH_PER_1K_OUTPUT = {"low": 0.1, "mid": 0.5, "high": 2.0}
+WEIGHT = {"output": 1.0, "input": 0.2, "cache_write": 0.25, "cache_read": 0.02}
+# What a study of two hours costs on my laptop, as measured on 12 Dec: about 50 W.
+STUDY_WH = 50 * 2
+
+
+def token_usage() -> dict:
+    """The tokens of every reply of Claude Code in this repository, summed per day and per
+    kind, from the conversation logs. A reply is logged once per block of its content,
+    with the same `usage`: it is counted once, by its message and request id."""
+    slug = re.sub(r"[^A-Za-z0-9]", "-", str(Path.cwd().resolve()))
+    folder = CLAUDE_LOGS / slug
+    if not folder.exists():
+        return {"days": [], "sessions": 0}
+    seen: set[tuple] = set()
+    days: dict[str, dict] = {}
+    sessions = 0
+    for log in sorted(folder.rglob("*.jsonl")):
+        sessions += "subagents" not in log.parts
+        for line in log.read_text(encoding="utf-8", errors="replace").splitlines():
+            try:
+                entry = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            message = entry.get("message")
+            if entry.get("type") != "assistant" or not isinstance(message, dict):
+                continue
+            usage = message.get("usage")
+            key = (message.get("id"), entry.get("requestId"))
+            if not isinstance(usage, dict) or key in seen:
+                continue
+            seen.add(key)
+            day = days.setdefault(
+                str(entry.get("timestamp", ""))[:10],
+                {"replies": 0, **dict.fromkeys(KINDS, 0)},
+            )
+            day["replies"] += 1
+            for kind, field in KINDS.items():
+                day[kind] += int(usage.get(field) or 0)
+    return {
+        "days": [{"day": d, **v} for d, v in sorted(days.items()) if d],
+        "sessions": sessions,
+        "wh_per_1k": WH_PER_1K_OUTPUT,
+        "weight": WEIGHT,
+        "study_wh": STUDY_WH,
+    }
 
 
 def scores(t: optuna.trial.FrozenTrial) -> dict:
@@ -414,16 +480,24 @@ function front(points, key = "flops") {
 
 // ---------- tabs ----------
 const tabs = [{id: "front", title: "Front page"}, {id: "viz", title: "Visualisations"},
-  ...(DATA.focus.length ? [{id: "focus", title: "My focus"}] : []), ...DATA.studies.map((s, i) => ({id: "s" + (i+1), title: s.label}))];
+  ...(DATA.focus.length ? [{id: "focus", title: "My focus"}] : []),
+  {id: "studies", title: "Studies"}, {id: "tokens", title: "Token/energy usage"}];
+// a study is #s<N>, shown on the Studies tab; #studies shows the one picked last
+let picked = Math.max(0, DATA.studies.findLastIndex(s => s.runs.length));
 function route() {
   const id = (location.hash || "#front").slice(1);
-  const known = tabs.some(t => t.id === id) ? id : "front";
+  const study = /^s\d+$/.test(id) && DATA.studies[+id.slice(1) - 1] ? +id.slice(1) - 1 : null;
+  const known = study != null ? "studies" : tabs.some(t => t.id === id) ? id : "front";
   for (const b of document.querySelectorAll("nav button")) b.setAttribute("aria-selected", b.dataset.id === known);
   hideTip();
-  if (known === "front") renderFront(); else if (known === "viz") renderViz(); else if (known === "focus") renderFocus(); else renderStudy(+known.slice(1) - 1);
+  if (study != null) picked = study;
+  if (known === "front") renderFront(); else if (known === "viz") renderViz(); else if (known === "focus") renderFocus();
+  else if (known === "tokens") renderTokens(); else if (DATA.studies.length) renderStudy(picked);
+  else $("#main").innerHTML = `<p class="empty-note">No studies yet.</p>`;
 }
 $("#tabs").innerHTML = tabs.map(t => `<button role="tab" data-id="${t.id}">${esc(t.title)}</button>`).join("");
-$("#tabs").addEventListener("click", e => { const b = e.target.closest("button"); if (b) location.hash = b.dataset.id; });
+$("#tabs").addEventListener("click", e => { const b = e.target.closest("button"); if (!b) return;
+  location.hash = b.dataset.id === "studies" ? "s" + (picked + 1) : b.dataset.id; });
 addEventListener("hashchange", route);
 
 // ---------- front page ----------
@@ -836,6 +910,115 @@ function renderFocus() {
     if (el) { el.scrollIntoView({behavior: "smooth", block: "center"}); el.style.background = "color-mix(in srgb, var(--focus) 15%, transparent)"; setTimeout(() => el.style.background = "", 1600); } };
 }
 
+// ---------- token/energy usage ----------
+const TK = DATA.tokens;
+const KIND = {
+  output: {name: "output (what Claude writes)", color: "var(--series-2)"},
+  input: {name: "new input (what you type, tool results)", color: "var(--series-1)"},
+  cache_write: {name: "cache write (context stored)", color: "var(--series-3)"},
+  cache_read: {name: "cache read (the conversation re-read)", color: "var(--series-7)"},
+};
+let tkMode = "tokens", tkCum = false; const tkHidden = new Set();
+const whOf = (d, kind, level = "mid") => d[kind] * TK.weight[kind] * TK.wh_per_1k[level] / 1000;
+const fmtWh = wh => wh >= 1000 ? (wh / 1000).toFixed(2) + " kWh" : wh >= 10 ? wh.toFixed(0) + " Wh" : wh.toFixed(1) + " Wh";
+const fmtTok = n => n >= 1e9 ? (n / 1e9).toFixed(2) + "B" : n >= 1e6 ? (n / 1e6).toFixed(1) + "M" : n >= 1e3 ? (n / 1e3).toFixed(0) + "k" : String(n);
+function renderTokens() {
+  if (!TK.days.length) { $("#main").innerHTML = `<p class="empty-note">No Claude Code logs found for this repository.</p>`; return; }
+  const sum = k => TK.days.reduce((a, d) => a + d[k], 0);
+  const total = Object.keys(KIND).reduce((a, k) => a + sum(k), 0);
+  const wh = lvl => TK.days.reduce((a, d) => a + Object.keys(KIND).reduce((b, k) => b + whOf(d, k, lvl), 0), 0);
+  const tile = (label, value, note) => `<div class="card" style="margin:0;padding:12px 14px"><div class="k">${label}</div>
+    <div style="font-size:22px;font-weight:600;font-variant-numeric:tabular-nums">${value}</div><div class="k">${note}</div></div>`;
+  $("#main").innerHTML = `
+    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px;margin-bottom:18px">
+      ${tile("tokens in all", fmtTok(total), `${sum("replies").toLocaleString("en-US")} replies, ${TK.sessions} conversations, ${TK.days[0].day} to ${TK.days.at(-1).day}`)}
+      ${tile("tokens Claude wrote", fmtTok(sum("output")), `${(100 * sum("output") / total).toFixed(1)}% of all tokens`)}
+      ${tile("energy, estimate", fmtWh(wh("mid")), `range ${fmtWh(wh("low"))} to ${fmtWh(wh("high"))}`)}
+      ${tile("in two-hour studies", "≈ " + (wh("mid") / TK.study_wh).toFixed(0), `one study on your laptop ≈ ${TK.study_wh} Wh (range ${(wh("low") / TK.study_wh).toFixed(0)}–${(wh("high") / TK.study_wh).toFixed(0)})`)}
+    </div>
+    <section class="card">
+      <h2 id="tktitle"></h2>
+      <p class="hint" id="tkhint"></p>
+      <div class="controls">
+        <span class="seg" id="tkseg" style="margin:0"><button data-m="tokens" aria-pressed="${tkMode === "tokens"}">tokens</button><button data-m="energy" aria-pressed="${tkMode === "energy"}">energy</button></span>
+        <span class="seg" id="tkcum" style="margin:0"><button data-c="0" aria-pressed="${!tkCum}">per day</button><button data-c="1" aria-pressed="${tkCum}">running total</button></span>
+      </div>
+      <div class="chips" id="tkchips"></div>
+      <div id="tkplot"></div>
+    </section>
+    <section class="card">
+      <h2>How the energy is estimated</h2>
+      <p class="hint">No AI company publishes the energy of a token, so this is an estimate with a wide range, not a measurement.</p>
+      <ul>
+        <li><b>An output token</b> costs ${TK.wh_per_1k.low}–${TK.wh_per_1k.high} Wh per 1,000 tokens (middle ${TK.wh_per_1k.mid}), the range published estimates give for large models
+          (<a href="https://epoch.ai/gradient-updates/how-much-energy-does-chatgpt-use" target="_blank" rel="noopener">Epoch AI, 2025</a>; Microsoft Research measured a median of 0.31 Wh per query for frontier-scale models:
+          <a href="https://www.microsoft.com/en-us/research/?p=1170806" target="_blank" rel="noopener">Energy use of AI inference</a>).</li>
+        <li><b>The other kinds</b> are weighted to an output token by their price, as a stand-in for their compute: new input ${TK.weight.input}, a cache write ${TK.weight.cache_write}, a cache read ${TK.weight.cache_read}. Reading a token is much cheaper than writing one: the model reads a whole prompt in one parallel pass, but writes one token at a time.</li>
+        <li><b>Why cache reads dominate the token count:</b> every reply re-reads the whole conversation so far (the instructions, your files, everything said). A long session with many tool calls therefore re-reads millions of tokens. They are cheap per token, but there are many.</li>
+        <li>Only the conversations whose logs are still on this laptop are counted; Claude Code may clear old logs. Your laptop's own energy during studies is not included here.</li>
+      </ul>
+    </section>`;
+  const title = () => { $("#tktitle").textContent = tkMode === "tokens" ? `Tokens ${tkCum ? "in total, day by day" : "per day"}, by kind` : `Energy ${tkCum ? "in total, day by day" : "per day"}, estimate`;
+    $("#tkhint").textContent = tkMode === "tokens"
+      ? "Click a kind to hide it: without the cache reads, the other kinds become visible. Hover a bar for its numbers."
+      : "The middle estimate, by kind; the whisker runs from the low to the high estimate. The dashed line is one two-hour study on your laptop. Hover a bar for its numbers."; };
+  const chips = () => { $("#tkchips").innerHTML = Object.entries(KIND).map(([k, v]) =>
+    `<button class="chip" data-k="${k}" aria-pressed="${!tkHidden.has(k)}"><span class="dot" style="background:${v.color};width:9px;height:9px;border-radius:50%;display:inline-block;margin-right:5px"></span>${esc(v.name)}</button>`).join(""); };
+  $("#tkchips").onclick = e => { const b = e.target.closest(".chip"); if (!b) return; const k = b.dataset.k;
+    tkHidden.has(k) ? tkHidden.delete(k) : tkHidden.add(k); chips(); drawTokens(); };
+  $("#tkseg").onclick = e => { const b = e.target.closest("button"); if (!b) return; tkMode = b.dataset.m;
+    for (const x of $("#tkseg").children) x.setAttribute("aria-pressed", x === b); title(); drawTokens(); };
+  $("#tkcum").onclick = e => { const b = e.target.closest("button"); if (!b) return; tkCum = b.dataset.c === "1";
+    for (const x of $("#tkcum").children) x.setAttribute("aria-pressed", x === b); title(); drawTokens(); };
+  title(); chips(); drawTokens();
+}
+function drawTokens() {
+  const el = $("#tkplot"); if (!el) return;
+  const W = Math.max(640, el.clientWidth), H = 380, m = {l: 64, r: 20, t: 14, b: 46};
+  const kinds = Object.keys(KIND).filter(k => !tkHidden.has(k));
+  const val = (d, k) => tkMode === "tokens" ? d[k] : whOf(d, k);
+  const lowHigh = (d, lvl) => kinds.reduce((a, k) => a + whOf(d, k, lvl), 0);
+  // per day, or the running total up to each day
+  let acc = Object.fromEntries([...Object.keys(KIND), "lo", "hi", "replies"].map(k => [k, 0]));
+  const rows = TK.days.map(d => {
+    const r = {day: d.day, replies: d.replies, lo: lowHigh(d, "low"), hi: lowHigh(d, "high")};
+    for (const k of Object.keys(KIND)) r[k] = val(d, k);
+    if (!tkCum) return r;
+    for (const k of Object.keys(acc)) { acc[k] += r[k]; r[k] = acc[k]; } return r;
+  });
+  const tops = rows.map(r => Math.max(kinds.reduce((a, k) => a + r[k], 0), tkMode === "energy" && kinds.length ? r.hi : 0));
+  const ref = tkMode === "energy" ? TK.study_wh : null;
+  const ymax = Math.max(...tops, ref && !tkCum ? ref * 1.1 : 0) * 1.05 || 1;
+  const nice = v => { const e = 10 ** Math.floor(Math.log10(v)); return [1, 2, 2.5, 5, 10].map(f => f * e).find(x => x >= v); };
+  const step = nice(ymax / 5);
+  const X = i => m.l + (i + 0.15) * (W - m.l - m.r) / rows.length, bw = 0.7 * (W - m.l - m.r) / rows.length;
+  const Y = v => m.t + (1 - v / ymax) * (H - m.t - m.b);
+  const fmt = v => tkMode === "tokens" ? fmtTok(v) : fmtWh(v);
+  let g = "";
+  for (let v = 0; v <= ymax; v += step) g += `<line class="gridline" x1="${m.l}" x2="${W - m.r}" y1="${Y(v)}" y2="${Y(v)}"/><text x="${m.l - 8}" y="${Y(v) + 4}" text-anchor="end">${fmt(v)}</text>`;
+  rows.forEach((r, i) => {
+    let y = 0;
+    for (const k of kinds) { const h = r[k]; if (h <= 0) continue;
+      g += `<rect x="${X(i)}" y="${Y(y + h)}" width="${bw}" height="${Math.max(0.5, Y(y) - Y(y + h))}" fill="${KIND[k].color}"/>`; y += h; }
+    if (tkMode === "energy" && kinds.length) { const cx = X(i) + bw / 2;
+      g += `<line x1="${cx}" x2="${cx}" y1="${Y(r.lo)}" y2="${Y(r.hi)}" stroke="var(--text-primary)" stroke-width="1.2"/>
+            <line x1="${cx - 4}" x2="${cx + 4}" y1="${Y(r.hi)}" y2="${Y(r.hi)}" stroke="var(--text-primary)"/><line x1="${cx - 4}" x2="${cx + 4}" y1="${Y(r.lo)}" y2="${Y(r.lo)}" stroke="var(--text-primary)"/>`; }
+    g += `<rect class="hit" data-i="${i}" x="${X(i) - 2}" y="${m.t}" width="${bw + 4}" height="${H - m.t - m.b}" fill="transparent"/>`;
+    if (rows.length <= 20 || i % Math.ceil(rows.length / 20) === 0)
+      g += `<text x="${X(i) + bw / 2}" y="${H - m.b + 16}" text-anchor="middle">${r.day.slice(5)}</text>`;
+  });
+  if (ref && !tkCum) g += `<line x1="${m.l}" x2="${W - m.r}" y1="${Y(ref)}" y2="${Y(ref)}" stroke="var(--text-secondary)" stroke-dasharray="5 4"/>
+    <text x="${W - m.r}" y="${Y(ref) - 5}" text-anchor="end">one two-hour study on your laptop, ${ref} Wh</text>`;
+  g += `<text x="${(W + m.l) / 2}" y="${H - 6}" text-anchor="middle">day (month-day)</text>
+        <text transform="translate(14 ${(H - m.b) / 2}) rotate(-90)" text-anchor="middle">${tkMode === "tokens" ? "tokens" : "energy (Wh), estimate"}</text>`;
+  el.innerHTML = `<svg width="${W}" height="${H}">${g}</svg>`;
+  el.onmousemove = e => { const t = e.target.closest(".hit"); if (!t) return hideTip(); const r = rows[+t.dataset.i];
+    showTip(e, `<b>${r.day}</b>${tkCum ? " (running total)" : ""}<br>${r.replies.toLocaleString("en-US")} replies<br>` +
+      Object.keys(KIND).map(k => `<span class="k">${esc(KIND[k].name)}:</span> ${fmt(r[k])}`).join("<br>") +
+      (tkMode === "energy" ? `<br><span class="k">all kinds, range:</span> ${fmtWh(r.lo)} to ${fmtWh(r.hi)}` : "")); };
+  el.onmouseleave = hideTip;
+}
+
 // ---------- a study's tab ----------
 let view = "words";
 const fmtVal = v => typeof v === "number" && !Number.isInteger(v)
@@ -868,6 +1051,9 @@ function renderStudy(i) {
   const parent = DATA.studies.find(o => o.idea_name && o.idea_name === s.parent);
   const keys = s.searched.length ? s.searched : [];
   $("#main").innerHTML = `
+    <div class="controls"><label>study <select id="pick">${DATA.studies.map((o, j) =>
+      `<option value="${j + 1}"${j === i ? " selected" : ""}>${esc(o.label)} · ${esc(o.name.replace(/^paul-/, ""))}${o.runs.length ? "" : " (not run yet)"}</option>`).join("")}</select></label>
+      <span>${i > 0 ? `<a href="#s${i}">← previous</a>` : ""}${i > 0 && i < DATA.studies.length - 1 ? " · " : ""}${i < DATA.studies.length - 1 ? `<a href="#s${i + 2}">next →</a>` : ""}</span></div>
     <section class="card">
       <h2>${esc(s.label)} · ${esc(s.name)}</h2>
       <p class="hint">${s.idea_name ? `idea <b>${esc(s.idea_name)}</b>` : "not run yet"}${s.parent ? ` · builds on ${parent ? `<a href="#s${DATA.studies.indexOf(parent) + 1}">${esc(parent.label)}</a> (${esc(s.parent)})` : esc(s.parent)}` : ""}</p>
@@ -910,12 +1096,13 @@ function renderStudy(i) {
       : `<img alt="${esc(s.name)} as formulas" src="${src}">`;
   };
   show();
+  $("#pick").onchange = e => { location.hash = "s" + e.target.value; };
   $(".seg").addEventListener("click", e => { const b = e.target.closest("button"); if (!b) return;
     view = b.dataset.v; for (const x of document.querySelectorAll(".seg button")) x.setAttribute("aria-pressed", x === b); show(); });
 }
 
 addEventListener("resize", () => { const h = location.hash || "#front";
-  if (h === "#front") drawPareto(); else if (h === "#viz") drawCurves(); });
+  if (h === "#front") drawPareto(); else if (h === "#viz") drawCurves(); else if (h === "#tokens") drawTokens(); });
 route();
 </script>
 </body>
@@ -935,6 +1122,7 @@ def main() -> None:
         "studies": studies(args.lesson, folder),
         "refs": references(args.lesson),
         "focus": focus(folder),
+        "tokens": token_usage(),
     }
     out = args.out or Path(f"artefacts/dashboard/lesson{args.lesson}.html")
     out.parent.mkdir(parents=True, exist_ok=True)
