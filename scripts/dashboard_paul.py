@@ -810,6 +810,7 @@ function renderFocus() {
     <section class="card">
       <div class="focus-head"><h2>${s ? esc(s.label) + " · " : ""}${esc(f.title || f.name)}</h2>
         ${s ? `<a class="k" href="#s${i + 1}">${esc(f.name)}: open its tab →</a>` : `<span class="k">${esc(f.name)}</span>`}</div>
+      ${f.why_focus ? `<p class="hint">Why it is in my focus</p><p style="margin:0 0 12px">${cites(f.why_focus, k)}</p>` : ""}
       <p class="hint">What it researches</p>
       <p style="margin:0">${cites(f.question, k)}</p>
       ${f.idea_note ? `<p class="quote">${cites(f.idea_note, k)}</p>` : ""}

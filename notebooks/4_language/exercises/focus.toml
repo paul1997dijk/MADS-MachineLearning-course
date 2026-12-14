@@ -6,6 +6,15 @@
 title = "Small squeezers: width × learning rate"
 heat = { rows = ["projection", "lr"], cols = "width" }
 
+why_focus = '''
+My interest in study 7 comes from its results: it made the Pareto front at low
+parameters and low FLOPs. On FLOPs, the <i>first</i> models of width 64 (3,968 FLOPs,
+macro F1 0.567) and 128 (7,936 FLOPs, 0.616) are on the front; the next step up costs
+about 1M FLOPs. On parameters, the <i>random</i> models of 910 and 1,806 parameters are on
+the front. Study 12 (lr decay on the <i>first</i> squeezer) builds on exactly this part
+of the front.
+'''
+
 question = '''
 Can a squeezer <b>without learned weights</b> reach the baseline (mean of the pages + one
 Linear layer 1024 → 13: macro F1 about 0.65 with 13,325 parameters) with <b>fewer
