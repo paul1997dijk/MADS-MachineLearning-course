@@ -74,6 +74,10 @@ The choices of this design:
   (logit adjustment, Menon et al., 2021, on chosen areas); 0 leaves it out;
 - `dense`: a hidden layer of `width` numbers with GELU and `dropout` before the
   classifier; without it the model is linear after the projection, up to the attention.
+  `dense_depth` stacks that many hidden layers (Linear -> GELU each), so the borders between
+  the areas can bend more. With `dense_skip` every hidden layer whose input has `width`
+  numbers is wrapped as `x + layer(LayerNorm(x))`, so a deep stack trains as easily as a
+  shallow one (lesson 3);
 - `moe`: after that hidden layer, or in its place, a mixture of `n_experts` experts behind a
   router that runs one of them per opinion (top-1, as in lesson 3). An expert is a
   hidden layer of `expert_width` numbers with GELU; every expert feeds one shared
@@ -142,6 +146,8 @@ class Config:
     attention: bool = False
     regex: bool = False
     dense: bool = False
+    dense_depth: int = 1  # hidden layers of `dense`, each Linear -> GELU
+    dense_skip: bool = False  # x + layer(LayerNorm(x)) around every hidden layer
     ends: bool = False
     middle: bool = False
     middle_k: int = 6  # chunks around the middle of an opinion that `middle` keeps
@@ -249,6 +255,8 @@ class Opinion(nn.Module):
 
     mixing: Attention
     hidden_layer: Dense
+    deeper: nn.ModuleList
+    hidden_norms: nn.ModuleList
     experts: SparseMoE
     first_convs: nn.ModuleList
     second_convs: nn.ModuleList
@@ -346,9 +354,23 @@ class Opinion(nn.Module):
         focus[[area - 1 for area in FOCUS_AREAS if area <= n_classes]] = config.handicap
         self.register_buffer("focus", focus, persistent=False)
         if config.dense:
+            if config.dense_depth < 1:
+                raise ValueError(
+                    f"Opinion: dense_depth {config.dense_depth} must be at least 1"
+                )
             self.hidden_layer = Dense(
                 self.d_fused, config.width, dropout=config.dropout
             )
+            self.deeper = nn.ModuleList(
+                Dense(config.width, config.width, dropout=config.dropout)
+                for _ in range(config.dense_depth - 1)
+            )
+            if config.dense_skip:
+                first_skips = self.d_fused == config.width
+                self.hidden_norms = nn.ModuleList(
+                    nn.LayerNorm(config.width)
+                    for _ in range(config.dense_depth - 1 + first_skips)
+                )
         # the experts read what comes before them: the hidden layer's output with
         # `dense`, otherwise the fused features
         self.d_moe = config.width if config.dense else self.d_fused
@@ -564,7 +586,19 @@ class Opinion(nn.Module):
     def hidden(
         self, features: Float[Tensor, "batch {self.d_fused}"]
     ) -> Float[Tensor, "batch {self.width}"]:
-        return self.hidden_layer(features)
+        """`dense_depth` hidden layers, each with a skip and a LayerNorm if `dense_skip`"""
+        layers = [self.hidden_layer, *self.deeper]
+        if not self.config.dense_skip:
+            for layer in layers:
+                features = layer(features)
+            return features
+        norms = iter(self.hidden_norms)
+        for layer in layers:
+            if features.shape[-1] == self.width:
+                features = features + layer(next(norms)(features))
+            else:  # the first layer changes the size: no skip around it
+                features = layer(features)
+        return features
 
     @option("moe")
     @jaxtyped(typechecker=beartype)

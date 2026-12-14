@@ -44,20 +44,20 @@ from hpo.search import Choice, Config, Float, Int, Space  # noqa: F401  (Float: 
 
 # What is your study called? Your first name, a dash, and what it studies, in lowercase
 # letters, digits and dashes: "sam-attention-on-few-opinions".
-STUDY = "paul-14-similar-neighbours-squeeze"
+STUDY = "paul-15-building-depth"
 
 # What does your study investigate, in a few words of your own? `builds_on` names the
 # idea yours starts from: the exercise as handed out (below), or an idea of the class by
 # its name as `make dashboard LESSON=4` shows it: builds_on="blissful-bee-18".
 IDEA = Idea.of(
-    "based on study 10 the idea is that neighboring data helps classification",
-    builds_on=["giggly-grasshopper-94", "jovial-elephant-49"],
+    "adding depth to prior findings for a bend in the cutoff border",
+    builds_on="whimsical-cat-48",
 )
 
 # What do you expect? One line, written before you run. A guess is enough, and so is
 # "I do not know yet, I want to see it". It is stored with the study and never checked:
 # it is there so the result can surprise you.
-EXPECTS = "expecting neighbours to increase macro F1"
+EXPECTS = "better than the neighbours, because it can draw the border with a bend"
 
 # Which metric does the search maximise? "macro_f1", the mean F1 over the 13 issue
 # areas, so a small area counts as much as a large one; or "accuracy". Every run logs
@@ -77,14 +77,14 @@ SPACE = Space(
         "dataset": "scotus",
         "share": 1.0,  # study 5: more data is better
         "max_chunks": 234,
-        "width": Choice([64, 128, 256, 512]),  # first: 3,968 to 31,744 FLOPs
+        "width": Choice([64, 128]),  # the narrow models, where the neighbours helped
         "ends": False,  # study 6: every chunk reads best
         "ends_k": 1,  # not used without ends
         "middle": False,  # study 13: the middle pages cost about 5 points
         "middle_k": 6,  # the page test: the middle pages tell the area best
         # study 13: best (the width numbers that differ most between the areas) wins at
         # the narrow widths, hash (all 1024 numbers added into width buckets) at 512
-        "projection": Choice(["best", "hash"]),
+        "projection": "best",
         "heads": 4,
         "window": 0,
         "conv": False,
@@ -97,13 +97,15 @@ SPACE = Space(
         "attention": False,
         "aggregate": "weighted",
         "regex": False,
-        "dense": False,
-        "dropout": 0.0,  # of `dense`, which is off
+        "dense": Choice([False, True]),  # hidden layers: the borders can bend
+        "dense_depth": Choice([1, 3, 5]),  # hidden layers of dense
+        "dense_skip": True,  # x + layer(LayerNorm(x)): depth trains easily (lesson 3)
+        "dropout": 0.0,  # in the hidden layers
         "chunk_dropout": 0.3,  # study 5's winner
-        "lr": 1e-2,  # study 7: fastest, best at 64 and 512
-        "decay": 1.0,  # study 12: decay hurts the narrow models; 1.0: none
+        "lr": 1e-2,  # the start; study 7: fastest at the narrow widths
+        "decay": 0.95,  # study 12: neutral for narrow models, a brake where they overshoot
         "epochs": EPOCHS,  # until patience stops a run, as the baseline
-        "neighbours": Choice([False, True]),  # the votes of the nearest opinions
+        "neighbours": False,  # study 14: the room they filled, dense should fill now
         "k": 5,  # study 10: k = 5 scored best
         "vote_space": "squeezed",  # compare on the width numbers: 2 x 4,000 x width
         "handicap": 0.0,  # study 11: it hurt with the first squeezer
@@ -144,12 +146,12 @@ class Grid(optuna.samplers.BaseSampler):
         return combo[self.names.index(param_name)]
 
 
-# The grid of the search: study 13's best squeezer per width (best at 64, 128 and 256,
-# hash at 512), each without and with the neighbours compared on its numbers: 8 settings.
+# The grid of the search: best at width 64 and 128, each without hidden layers (the
+# control) and with 1, 3 or 5 of them: 8 settings.
 GRID = [
-    {"projection": projection, "width": width, "neighbours": neighbours}
-    for projection, width in [("best", 64), ("best", 128), ("best", 256), ("hash", 512)]
-    for neighbours in [False, True]
+    {"width": width, "dense": depth > 0, "dense_depth": max(depth, 1)}
+    for width in [64, 128]
+    for depth in [0, 1, 3, 5]
 ]
 
 
