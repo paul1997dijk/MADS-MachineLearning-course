@@ -44,20 +44,20 @@ from hpo.search import Choice, Config, Float, Int, Space  # noqa: F401  (Float: 
 
 # What is your study called? Your first name, a dash, and what it studies, in lowercase
 # letters, digits and dashes: "sam-attention-on-few-opinions".
-STUDY = "paul-12-first-squeezer-lrdecay"
+STUDY = "paul-13-smarttruncation-hash-page-squeezer"
 
 # What does your study investigate, in a few words of your own? `builds_on` names the
 # idea yours starts from: the exercise as handed out (below), or an idea of the class by
 # its name as `make dashboard LESSON=4` shows it: builds_on="blissful-bee-18".
 IDEA = Idea.of(
-    "adding lr decay to the first squeezers help fight the problem with slow learning",
-    builds_on="rubbery-chameleon-04",
+    "looking into what different squeezers might bring to the table",
+    builds_on="light-jay-67",
 )
 
 # What do you expect? One line, written before you run. A guess is enough, and so is
 # "I do not know yet, I want to see it". It is stored with the study and never checked:
 # it is there so the result can surprise you.
-EXPECTS = "higher macro F1 for around the same FLOPS"
+EXPECTS = "i expect that the smart truncation squeezer has potential"
 
 # Which metric does the search maximise? "macro_f1", the mean F1 over the 13 issue
 # areas, so a small area counts as much as a large one; or "accuracy". Every run logs
@@ -80,7 +80,11 @@ SPACE = Space(
         "width": Choice([64, 128, 256, 512]),  # first: 3,968 to 31,744 FLOPs
         "ends": False,  # study 6: every chunk reads best
         "ends_k": 1,  # not used without ends
-        "projection": "first",  # study 7: the squeezer below 50K FLOPs
+        "middle": Choice([False, True]),  # all pages, or only the middle ones
+        "middle_k": 6,  # the page test: the middle pages tell the area best
+        # first: numbers 1 to width; best: the width numbers that differ most between
+        # the areas; hash: all 1024 numbers added into width buckets
+        "projection": Choice(["first", "best", "hash"]),
         "heads": 4,
         "window": 0,
         "conv": False,
@@ -96,8 +100,8 @@ SPACE = Space(
         "dense": False,
         "dropout": 0.0,  # of `dense`, which is off
         "chunk_dropout": 0.3,  # study 5's winner
-        "lr": 1e-2,  # the start; study 7: fastest, best at 64 and 512
-        "decay": Choice([1.0, 0.95, 0.9, 0.8]),  # lr x decay every epoch; 1.0: none
+        "lr": 1e-2,  # study 7: fastest, best at 64 and 512
+        "decay": 1.0,  # study 12: decay hurts the narrow models; 1.0: none
         "epochs": EPOCHS,  # until patience stops a run, as the baseline
         "neighbours": False,  # they cost 8.2M FLOPs, far over the budget
         "k": 5,  # study 10: k = 5 scored best
@@ -106,7 +110,7 @@ SPACE = Space(
 )
 
 # How many minutes do you give this study, on this machine?
-MINUTES = 120
+MINUTES = 60
 
 
 class Grid(optuna.samplers.BaseSampler):
@@ -139,11 +143,12 @@ class Grid(optuna.samplers.BaseSampler):
         return combo[self.names.index(param_name)]
 
 
-# The grid of the search: the width of the first squeezer x the decay of the learning
-# rate, 16 settings. Decay 1.0 is study 7's lr 0.01, the control.
+# The grid of the search: the squeezer x its width x all or the middle pages, 24
+# settings. first with all pages is study 12's decay 1.0, the control.
 GRID = {
+    "projection": ["first", "best", "hash"],
     "width": [64, 128, 256, 512],
-    "decay": [1.0, 0.95, 0.9, 0.8],
+    "middle": [False, True],
 }
 
 
@@ -204,6 +209,11 @@ def make_model(config: Config, data: Data) -> nn.Module:
         n_patterns=data.dims["n_patterns"],
         n_classes=len(data.classes),
     )
+    if model.config.projection == "best":  # chosen on the training opinions only
+        docs = cast(Opinions, data.train.dataset).docs
+        model.projection.choose(
+            designs.opinion_cards(docs.streams["embed"]), torch.as_tensor(docs.labels)
+        )
     if model.config.neighbours:  # the index: the training opinions of this run
         docs = cast(Opinions, data.train.dataset).docs
         model.remember(designs.opinion_cards(docs.streams["embed"]), docs.labels)

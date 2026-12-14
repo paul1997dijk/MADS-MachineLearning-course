@@ -21,12 +21,23 @@ The choices of this design:
 - `ends`: before the projection, only the first `ends_k` and the last `ends_k` real chunks
   of every opinion, where the introduction and the conclusion stand; an opinion of fewer
   than 2 x `ends_k` chunks keeps every chunk, once. Without it every chunk is read;
+- `middle`: before the projection, only the `middle_k` real chunks around the middle of
+  every opinion (the pages that told the area best in the page test of 14 Dec); an
+  opinion of at most `middle_k` chunks keeps every chunk. Fewer chunks, fewer FLOPs after
+  the projection;
 - `projection`: `"learned"`, a Linear layer 1024 -> `width` that trains (1024 x `width`
   parameters), `"random"`, a matrix drawn once from N(0, 1/`width`) with a fixed seed and
   never trained: no parameters, the same FLOPs. A random projection keeps the distances
   between chunks about the same (Johnson-Lindenstrauss), so it asks how much learning the
   projection adds; or `"first"`, the first `width` of the 1024 numbers, the rest dropped:
   no parameters, no FLOPs. bge was not trained to put its most telling numbers first;
+  `"best"`, the `width` numbers that differ most between the areas (an F-test of every
+  number on the training opinions' cards, chosen once in `make_model`): no parameters,
+  the same FLOPs as `"first"`; or `"hash"`, feature hashing: every one of the 1024
+  numbers is added, with a fixed random sign, into one of `width` buckets, so every
+  output mixes about 1024 / `width` inputs, like a very sparse random projection. No
+  parameters; it costs about 1024 additions per chunk whatever the width, which the FLOP
+  counter (matrix products only) does not count, as it does not count `"first"`'s slice;
 - `conv`: `conv_depth` blocks of Conv1D -> GELU -> Conv1D along the chunks, between the
   projection and the attention, each with a skip around it: `x + block(x)`. A block's
   first conv keeps the number of chunks, its second has stride `conv_stride`: 1 keeps
@@ -113,7 +124,7 @@ class Config:
 
     width: int = 64  # numbers per chunk after the projection
     ends_k: int = 2  # chunks from each end of an opinion that `ends` keeps
-    projection: Literal["learned", "random", "first"] = "learned"
+    projection: Literal["learned", "random", "first", "best", "hash"] = "learned"
     heads: int = 4  # heads of the attention over chunks; `width` must divide by it
     window: int = 0  # attention: a chunk sees the chunks at most this far away; 0: all
     aggregate: Literal["mean", "weighted"] = "mean"
@@ -130,6 +141,8 @@ class Config:
     regex: bool = False
     dense: bool = False
     ends: bool = False
+    middle: bool = False
+    middle_k: int = 6  # chunks around the middle of an opinion that `middle` keeps
     neighbours: bool = False
     k: int = 5  # training opinions that vote with `neighbours`
     handicap: float = 0.0  # subtracted, while training, from the scores of FOCUS_AREAS
@@ -166,6 +179,62 @@ class Truncation(nn.Module):
 
     def forward(self, x: Tensor) -> Tensor:
         return x[..., : self.width]
+
+
+class Selection(nn.Module):
+    """The `width` numbers of every vector that differ most between the areas, chosen
+    once by `choose` from the training opinions; until then the first `width`."""
+
+    keep: Tensor
+
+    def __init__(self, dim: int, width: int) -> None:
+        super().__init__()
+        self.register_buffer("keep", torch.arange(width))
+
+    def choose(self, cards: Tensor, labels: Tensor) -> None:
+        """Keep the numbers with the highest F (between-area over within-area variance)
+        on the training cards, in their order in the vector."""
+        f = f_scores(cards.float(), labels.long())
+        self.keep = f.topk(len(self.keep)).indices.sort().values.to(self.keep.device)
+
+    def forward(self, x: Tensor) -> Tensor:
+        return x.index_select(-1, self.keep)
+
+
+class Hashing(nn.Module):
+    """Feature hashing, `dim` -> `width`: number i of a vector goes, times a fixed random
+    sign, into bucket `bucket[i]`; a bucket is the sum of what landed in it. Drawn once
+    with seed `seed`, kept as buffers, so it never trains and counts no parameters."""
+
+    bucket: Tensor
+    sign: Tensor
+
+    def __init__(self, dim: int, width: int, seed: int = 0) -> None:
+        super().__init__()
+        draw = torch.Generator().manual_seed(seed)
+        self.width = width
+        self.register_buffer("bucket", torch.randint(width, (dim,), generator=draw))
+        self.register_buffer(
+            "sign", torch.randint(2, (dim,), generator=draw).float() * 2 - 1
+        )
+
+    def forward(self, x: Tensor) -> Tensor:
+        out = x.new_zeros(*x.shape[:-1], self.width)
+        return out.index_add(-1, self.bucket, x * self.sign)
+
+
+def f_scores(cards: Tensor, labels: Tensor) -> Tensor:
+    """The one-way ANOVA F of every column of `cards` over the groups of `labels`."""
+    groups = labels.unique()
+    mean = cards.mean(0)
+    between = cards.new_zeros(cards.shape[1])
+    within = cards.new_zeros(cards.shape[1])
+    for g in groups:
+        rows = cards[labels == g]
+        between += len(rows) * (rows.mean(0) - mean) ** 2
+        within += ((rows - rows.mean(0)) ** 2).sum(0)
+    k, n = len(groups), len(cards)
+    return (between / max(k - 1, 1)) / (within / max(n - k, 1)).clamp(min=1e-12)
 
 
 class Opinion(nn.Module):
@@ -209,12 +278,16 @@ class Opinion(nn.Module):
             raise ValueError(
                 f"Opinion: ends_k {config.ends_k} must be at least 1 chunk from each end"
             )
-        if config.projection not in ("learned", "random", "first"):
+        if config.projection not in ("learned", "random", "first", "best", "hash"):
             raise ValueError(
-                "Opinion: projection is learned, random or first, not "
+                "Opinion: projection is learned, random, first, best or hash, not "
                 f"{config.projection!r}"
             )
-        if config.projection == "first" and config.width > dim:
+        if config.middle and config.middle_k < 1:
+            raise ValueError(
+                f"Opinion: middle_k {config.middle_k} must keep at least 1 chunk"
+            )
+        if config.projection in ("first", "best") and config.width > dim:
             raise ValueError(
                 f"Opinion: width {config.width} is more than the {dim} numbers"
             )
@@ -222,6 +295,8 @@ class Opinion(nn.Module):
             "learned": lambda: Projection(dim, config.width),
             "random": lambda: RandomProjection(dim, config.width),
             "first": lambda: Truncation(config.width),
+            "best": lambda: Selection(dim, config.width),
+            "hash": lambda: Hashing(dim, config.width),
         }[config.projection]()
         self.chunk_drop = nn.Dropout(config.chunk_dropout)
         if config.conv:
@@ -306,6 +381,23 @@ class Opinion(nn.Module):
         at = torch.where(first, j, n - 2 * k + j)  # the place of each kept chunk
         # a first chunk is kept if the opinion has it; a last one if it is no first one
         keep = torch.where(first, j < n, at >= k) & (at >= 0)
+        at = at.clamp(0, chunks.shape[1] - 1)
+        picked = chunks.gather(1, at.unsqueeze(-1).expand(-1, -1, chunks.shape[2]))
+        return picked * keep.unsqueeze(-1), keep
+
+    @option("middle")
+    @jaxtyped(typechecker=beartype)
+    def middle(
+        self,
+        chunks: Float[Tensor, "batch chunks {self.dim}"],
+        mask: Bool[Tensor, "batch chunks"],
+    ) -> tuple[Float[Tensor, "batch fewer {self.dim}"], Bool[Tensor, "batch fewer"]]:
+        """The `middle_k` real chunks around the middle of every opinion"""
+        k = min(self.config.middle_k, chunks.shape[1])
+        n = mask.sum(1, keepdim=True)  # real chunks per opinion, (batch, 1)
+        start = ((n - k) // 2).clamp(min=0)
+        at = start + torch.arange(k, device=chunks.device).unsqueeze(0)  # (batch, k)
+        keep = at < n
         at = at.clamp(0, chunks.shape[1] - 1)
         picked = chunks.gather(1, at.unsqueeze(-1).expand(-1, -1, chunks.shape[2]))
         return picked * keep.unsqueeze(-1), keep
@@ -486,6 +578,8 @@ class Opinion(nn.Module):
             votes = self.vote(chunks, mask)
         if self.config.ends:
             chunks, mask = self.ends(chunks, mask)
+        if self.config.middle:
+            chunks, mask = self.middle(chunks, mask)
         chunks = self.project(chunks)
         chunks = self.drop(chunks)
         if self.config.conv:
