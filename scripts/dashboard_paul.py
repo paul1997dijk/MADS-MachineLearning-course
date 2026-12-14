@@ -18,7 +18,8 @@ literature behind it, what it found), with a heatmap of its runs. Then "Studies"
 with a dropdown to pick the study. Last "Token/energy usage": the tokens of my
 conversations with Claude Code in this repository (read from its logs in
 `~/.claude/projects`), per day, switchable to estimates of the energy, CO2 and water they cost,
-with the four totals on top.
+with the totals on top; beside them the energy my laptop spent running studies, and a
+counter of both in days of an average Dutch household's electricity.
 
 The page is written to `artefacts/dashboard/lesson<N>.html` (ignored by git), one file
 with everything inside, so it opens in any browser without a server.
@@ -170,6 +171,38 @@ CO2_KG_PER_KWH = {"low": 0.1, "mid": 0.38, "high": 0.6}
 # data centres run from 1.8 to 12 L/kWh (Li, Yang, Islam & Ren, Making AI Less Thirsty,
 # 2023, as the OECD cites it); 4 in the middle.
 WATER_L_PER_KWH = {"low": 1.8, "mid": 4.0, "high": 12.0}
+# My laptop while it runs a study, the whole machine: about 50 W, measured on 12 Dec from
+# how fast the battery emptied.
+LAPTOP_W = 50
+# An average Dutch home used 1,727 kWh of electricity in 2024 (net, after its own solar
+# panels; CBS/PBL, De energierekening januari 2025): 4.73 kWh a day. Gas is left out.
+HOUSEHOLD_KWH_PER_DAY = 1727 / 366
+
+
+def laptop_usage() -> dict:
+    """The hours my laptop spent training the trials of my studies, of every lesson (the
+    search and its `-runs`), per day the trial started and per lesson, from the Optuna
+    store. Notebook runs and the time between trials are left out."""
+    days: dict[str, float] = {}
+    lessons: dict[str, float] = {}
+    for summary in optuna.get_all_study_summaries(STORE):
+        name = summary.study_name
+        if f"-study-{PREFIX}" not in name:
+            continue
+        lesson = name.split("-")[0].removeprefix("lesson")
+        study = optuna.load_study(study_name=name, storage=STORE)
+        for t in study.get_trials(deepcopy=False):
+            if t.datetime_start is None or t.datetime_complete is None:
+                continue
+            hours = (t.datetime_complete - t.datetime_start).total_seconds() / 3600
+            day = t.datetime_start.strftime("%Y-%m-%d")
+            days[day] = days.get(day, 0.0) + hours
+            lessons[lesson] = lessons.get(lesson, 0.0) + hours
+    return {
+        "days": [{"day": d, "hours": h} for d, h in sorted(days.items())],
+        "lessons": dict(sorted(lessons.items(), key=lambda kv: int(kv[0]))),
+        "watts": LAPTOP_W,
+    }
 
 
 def token_usage() -> dict:
@@ -213,6 +246,8 @@ def token_usage() -> dict:
         "study_wh": STUDY_WH,
         "co2": CO2_KG_PER_KWH,
         "water": WATER_L_PER_KWH,
+        "laptop": laptop_usage(),
+        "household_kwh": HOUSEHOLD_KWH_PER_DAY,
     }
 
 
@@ -921,7 +956,7 @@ function renderFocus() {
 }
 
 // ---------- token/energy usage ----------
-const TK = DATA.tokens;
+const TK = DATA.tokens, LAP = TK.laptop || {days: [], lessons: {}, watts: 50};
 const KIND = {
   output: {name: "output (what Claude writes)", color: "var(--series-2)"},
   input: {name: "new input (what you type, tool results)", color: "var(--series-1)"},
@@ -932,31 +967,54 @@ const fmtTok = n => n >= 1e9 ? (n / 1e9).toFixed(2) + "B" : n >= 1e6 ? (n / 1e6)
 const fmtWh = wh => wh >= 1000 ? (wh / 1000).toFixed(2) + " kWh" : wh >= 10 ? wh.toFixed(0) + " Wh" : wh.toFixed(1) + " Wh";
 const fmtKg = kg => kg >= 10 ? kg.toFixed(0) + " kg" : kg >= 1 ? kg.toFixed(1) + " kg" : (kg * 1000).toFixed(0) + " g";
 const fmtL = l => l >= 1000 ? (l / 1000).toFixed(1) + " m³" : l >= 10 ? l.toFixed(0) + " L" : l.toFixed(1) + " L";
-// a token's measure: tokens counts it; energy, CO2 and water follow from its Wh
+const fmtHh = d => d >= 10 ? d.toFixed(1) : d.toFixed(2);
+// the Wh of a day's tokens of one kind, at the low, middle or high estimate
+const tokWh = (d, k, l = "mid") => d[k] * TK.weight[k] * TK.wh_per_1k[l] / 1000;
+const lapWh = d => d.hours * LAP.watts;
+const HH_WH = TK.household_kwh * 1000;
+// every day with tokens or studies, with both
+const DAYS = (() => { const m = new Map();
+  for (const d of TK.days) m.set(d.day, {...d, hours: 0});
+  for (const d of LAP.days) m.set(d.day, {...(m.get(d.day) || {day: d.day, replies: 0, output: 0, input: 0, cache_write: 0, cache_read: 0}), hours: d.hours});
+  return [...m.values()].sort((a, b) => a.day.localeCompare(b.day)); })();
+const TOKEN_KINDS = Object.keys(KIND);
+// what each measure plots: its stacked kinds, a day's value of a kind (at an estimate level), its format
 const MEASURE = {
-  tokens: {name: "tokens", axis: "tokens", fmt: fmtTok, of: (d, k) => d[k]},
-  energy: {name: "energy", axis: "energy (Wh), estimate", fmt: fmtWh, of: (d, k, l = "mid") => d[k] * TK.weight[k] * TK.wh_per_1k[l] / 1000},
-  co2: {name: "CO₂ emission", axis: "CO₂ (kg), estimate", fmt: fmtKg, of: (d, k, l = "mid") => d[k] * TK.weight[k] * TK.wh_per_1k[l] / 1e6 * TK.co2[l]},
-  water: {name: "water used", axis: "water (litres), estimate", fmt: fmtL, of: (d, k, l = "mid") => d[k] * TK.weight[k] * TK.wh_per_1k[l] / 1e6 * TK.water[l]},
+  households: {name: "Dutch household days", axis: "days of an average Dutch household's electricity", fmt: fmtHh, ranged: true,
+    kinds: {tokens: {name: "tokens (energy, estimate)", color: "var(--series-1)"}, laptop: {name: "studies on your laptop (measured)", color: "var(--series-4)"}},
+    of: (d, k, l = "mid") => (k === "tokens" ? TOKEN_KINDS.reduce((a, t) => a + tokWh(d, t, l), 0) : lapWh(d)) / HH_WH},
+  tokens: {name: "tokens", axis: "tokens", fmt: fmtTok, kinds: KIND, of: (d, k) => d[k]},
+  energy: {name: "energy", axis: "energy (Wh), estimate", fmt: fmtWh, ranged: true, kinds: KIND, of: tokWh},
+  co2: {name: "CO₂ emission", axis: "CO₂ (kg), estimate", fmt: fmtKg, ranged: true, kinds: KIND, of: (d, k, l = "mid") => tokWh(d, k, l) / 1000 * TK.co2[l]},
+  water: {name: "water used", axis: "water (litres), estimate", fmt: fmtL, ranged: true, kinds: KIND, of: (d, k, l = "mid") => tokWh(d, k, l) / 1000 * TK.water[l]},
+  laptop: {name: "laptop studies", axis: "energy of your laptop (Wh)", fmt: fmtWh,
+    kinds: {laptop: {name: "studies on your laptop (measured)", color: "var(--series-4)"}}, of: lapWh},
 };
-let tkMode = "tokens", tkCum = false; const tkHidden = new Set();
+let tkMode = "households", tkCum = false; const tkHidden = new Set();
 function renderTokens() {
-  if (!TK.days.length) { $("#main").innerHTML = `<p class="empty-note">No Claude Code logs found for this repository.</p>`; return; }
-  const total = (mode, l = "mid") => TK.days.reduce((a, d) => a + Object.keys(KIND).reduce((b, k) => b + MEASURE[mode].of(d, k, l), 0), 0);
+  if (!DAYS.length) { $("#main").innerHTML = `<p class="empty-note">No Claude Code logs and no study runs found.</p>`; return; }
+  const total = (mode, l = "mid") => DAYS.reduce((a, d) => a + Object.keys(MEASURE[mode].kinds).reduce((b, k) => b + MEASURE[mode].of(d, k, l), 0), 0);
   const sum = k => TK.days.reduce((a, d) => a + d[k], 0);
+  const hours = LAP.days.reduce((a, d) => a + d.hours, 0);
   const range = mode => `range ${MEASURE[mode].fmt(total(mode, "low"))} to ${MEASURE[mode].fmt(total(mode, "high"))}`;
-  const tile = (mode, label, note) => `<button class="card tile" data-m="${mode}" aria-pressed="${tkMode === mode}">
-    <div class="k">${label}</div><div class="big">${MEASURE[mode].fmt(total(mode))}</div><div class="k">${note}</div></button>`;
+  const tile = (mode, label, value, note, extra = "") => `<button class="card tile" data-m="${mode}" aria-pressed="${tkMode === mode}"${extra}>
+    <div class="k">${label}</div><div class="big">${value}</div><div class="k">${note}</div></button>`;
+  const hhTok = total("energy") / HH_WH, hhLap = total("laptop") / HH_WH;
   $("#main").innerHTML = `
     <style>.tile{margin:0;padding:12px 14px;text-align:left;font:inherit;color:inherit;cursor:pointer}
       .tile[aria-pressed="true"]{border-color:var(--focus);box-shadow:0 0 0 1px var(--focus)}
-      .tile .big{font-size:22px;font-weight:600;font-variant-numeric:tabular-nums}</style>
-    <p class="hint" style="margin:0 0 8px">Totals from ${TK.days[0].day} to ${TK.days.at(-1).day}: ${sum("replies").toLocaleString("en-US")} replies in ${TK.sessions} conversations. Click a total to plot it.</p>
-    <div id="tiles" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px;margin-bottom:18px">
-      ${tile("tokens", "tokens", `of which Claude wrote ${fmtTok(sum("output"))} (${(100 * sum("output") / total("tokens")).toFixed(1)}%)`)}
-      ${tile("energy", "energy, estimate", `${range("energy")} · ≈ ${(total("energy") / TK.study_wh).toFixed(0)} two-hour studies on your laptop`)}
-      ${tile("co2", "CO₂ emission, estimate", `${range("co2")} · ≈ ${(total("co2") / 0.17).toFixed(0)} km by an average petrol car`)}
-      ${tile("water", "water used, estimate", `${range("water")} · ≈ ${(total("water") / 0.5).toFixed(0)} half-litre bottles`)}
+      .tile .big{font-size:22px;font-weight:600;font-variant-numeric:tabular-nums}
+      .tile.hh .big{font-size:34px}</style>
+    <p class="hint" style="margin:0 0 8px">Totals: ${sum("replies").toLocaleString("en-US")} replies in ${TK.sessions} conversations (${TK.days.length ? TK.days[0].day + " to " + TK.days.at(-1).day : "none"}) and ${hours.toFixed(1)} hours of study trials on your laptop. Click a total to plot it.</p>
+    <div id="tiles" style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin-bottom:18px">
+      ${tile("households", "Dutch household days of electricity", fmtHh(hhTok + hhLap),
+        `tokens ${fmtHh(hhTok)} (range ${fmtHh(total("energy", "low") / HH_WH)}–${fmtHh(total("energy", "high") / HH_WH)}) + studies ${fmtHh(hhLap)} · one day = ${TK.household_kwh.toFixed(2)} kWh`, ' class="card tile hh"')}
+      ${tile("laptop", "energy of studies on your laptop", fmtWh(total("laptop")),
+        `${hours.toFixed(1)} h of trials × ${LAP.watts} W, measured · ${Object.entries(LAP.lessons).map(([l, h]) => `lesson ${l}: ${fmtWh(h * LAP.watts)}`).join(", ")}`)}
+      ${tile("tokens", "tokens", fmtTok(total("tokens")), `of which Claude wrote ${fmtTok(sum("output"))} (${(100 * sum("output") / Math.max(1, total("tokens"))).toFixed(1)}%)`)}
+      ${tile("energy", "energy of the tokens, estimate", fmtWh(total("energy")), `${range("energy")} · ≈ ${(total("energy") / (2 * LAP.watts)).toFixed(0)} two-hour studies on your laptop`)}
+      ${tile("co2", "CO₂ of the tokens, estimate", fmtKg(total("co2")), `${range("co2")} · ≈ ${(total("co2") / 0.17).toFixed(0)} km by an average petrol car`)}
+      ${tile("water", "water of the tokens, estimate", fmtL(total("water")), `${range("water")} · ≈ ${(total("water") / 0.5).toFixed(0)} half-litre bottles`)}
     </div>
     <section class="card">
       <h2 id="tktitle"></h2>
@@ -969,30 +1027,34 @@ function renderTokens() {
       <div id="tkplot"></div>
     </section>
     <section class="card">
-      <h2>How the estimates are made</h2>
-      <p class="hint">No AI company publishes the energy, CO₂ or water of a token, so these are estimates with wide ranges, not measurements. Each step multiplies the one before: tokens → energy → CO₂ and water. The low and high ends multiply the low and the high factors.</p>
+      <h2>How the numbers are made</h2>
+      <p class="hint">Your laptop's energy is measured; everything about the tokens is an estimate with a wide range. No AI company publishes the energy, CO₂ or water of a token. Each step multiplies the one before: tokens → energy → CO₂ and water. The low and high ends multiply the low and the high factors.</p>
       <ul>
+        <li><b>Studies on your laptop:</b> the time of every trial of your studies in the Optuna store (all lessons, the search and its reruns) × ${LAP.watts} W, what the whole laptop drew while a study ran (measured on 12 Dec from how fast the battery emptied). Notebook runs and the time between trials are left out.</li>
+        <li><b>A Dutch household day:</b> an average Dutch home used 1,727 kWh of electricity in 2024, net of its own solar panels (<a href="https://www.cbs.nl/nl-nl/longread/aanvullende-statistische-diensten/2025/de-energierekening-januari-2025/technische-toelichting" target="_blank" rel="noopener">CBS, De energierekening januari 2025</a>): ${TK.household_kwh.toFixed(2)} kWh a day. Gas for heating is left out.</li>
         <li><b>Energy of an output token:</b> ${TK.wh_per_1k.low}–${TK.wh_per_1k.high} Wh per 1,000 tokens (middle ${TK.wh_per_1k.mid}), the range published estimates give for large models
           (<a href="https://epoch.ai/gradient-updates/how-much-energy-does-chatgpt-use" target="_blank" rel="noopener">Epoch AI, 2025</a>; Microsoft Research measured a median of 0.31 Wh per query for frontier-scale models:
           <a href="https://www.microsoft.com/en-us/research/?p=1170806" target="_blank" rel="noopener">Energy use of AI inference</a>).</li>
-        <li><b>The other kinds</b> are weighted to an output token by their price, as a stand-in for their compute: new input ${TK.weight.input}, a cache write ${TK.weight.cache_write}, a cache read ${TK.weight.cache_read}. Reading a token is much cheaper than writing one: the model reads a whole prompt in one parallel pass, but writes one token at a time.</li>
+        <li><b>The other token kinds</b> are weighted to an output token by their price, as a stand-in for their compute: new input ${TK.weight.input}, a cache write ${TK.weight.cache_write}, a cache read ${TK.weight.cache_read}. Reading a token is much cheaper than writing one: the model reads a whole prompt in one parallel pass, but writes one token at a time.</li>
         <li><b>CO₂:</b> ${TK.co2.mid} kg per kWh, the US grid in 2024 (<a href="https://ember-energy.org/latest-insights/us-electricity-2025-special-report/insight-4-rising-demand-pushes-up-emissions-slight/" target="_blank" rel="noopener">Ember</a>: 0.384), with ${TK.co2.low} (mostly renewables) to ${TK.co2.high} (mostly gas and coal). Where your requests ran is not known. A car: about 0.17 kg per km.</li>
         <li><b>Water:</b> ${TK.water.low}–${TK.water.high} litres per kWh (middle ${TK.water.mid}): cooling water evaporated at the data centre plus the water used to make its electricity. Microsoft's data centres run from 1.8 to 12 L/kWh depending on place and season
           (<a href="https://arxiv.org/abs/2304.03271" target="_blank" rel="noopener">Li, Yang, Islam & Ren, Making AI Less "Thirsty"</a>; <a href="https://oecd.ai/en/wonk/how-much-water-does-ai-consume" target="_blank" rel="noopener">OECD.AI</a>).</li>
         <li><b>Why cache reads dominate the token count:</b> every reply re-reads the whole conversation so far (the instructions, your files, everything said). A long session with many tool calls re-reads millions of tokens: cheap per token, but many.</li>
-        <li>Only the conversations whose logs are still on this laptop are counted; Claude Code may clear old logs. Your laptop's own energy during studies is not included here.</li>
+        <li>Only the conversations whose logs are still on this laptop are counted; Claude Code may clear old logs.</li>
       </ul>
     </section>`;
   const title = () => { const M = MEASURE[tkMode];
-    $("#tktitle").textContent = `${M.name[0].toUpperCase() + M.name.slice(1)} ${tkCum ? "in total, day by day" : "per day"}${tkMode === "tokens" ? ", by kind" : ", estimate by kind"}`;
-    $("#tkhint").textContent = tkMode === "tokens"
-      ? "Click a kind to hide it: without the cache reads, the other kinds become visible. Hover a bar for its numbers."
-      : `The middle estimate, by kind; the whisker runs from the low to the high estimate.${tkMode === "energy" ? " The dashed line is one two-hour study on your laptop." : ""} Hover a bar for its numbers.`; };
-  const chips = () => { $("#tkchips").innerHTML = Object.entries(KIND).map(([k, v]) =>
+    $("#tktitle").textContent = `${M.name[0].toUpperCase() + M.name.slice(1)} ${tkCum ? "in total, day by day" : "per day"}`;
+    $("#tkhint").textContent = (Object.keys(M.kinds).length > 1 ? "Click a kind to hide it. " : "") +
+      (M.ranged ? "The bars are the middle estimate; the whisker runs from the low to the high estimate. " : "") +
+      (tkMode === "tokens" ? "Without the cache reads, the other kinds become visible. " : "") +
+      (tkMode === "energy" || tkMode === "laptop" ? "The dashed line is one two-hour study on your laptop. " : "") +
+      (tkMode === "households" ? "The dashed line is one day of an average Dutch home. " : "") + "Hover a bar for its numbers."; };
+  const chips = () => { const K = MEASURE[tkMode].kinds; $("#tkchips").innerHTML = Object.keys(K).length < 2 ? "" : Object.entries(K).map(([k, v]) =>
     `<button class="chip" data-k="${k}" aria-pressed="${!tkHidden.has(k)}"><span style="background:${v.color};width:9px;height:9px;border-radius:50%;display:inline-block;margin-right:5px"></span>${esc(v.name)}</button>`).join(""); };
   const setMode = m => { tkMode = m;
     for (const x of document.querySelectorAll("#tkseg button, #tiles .tile")) x.setAttribute("aria-pressed", x.dataset.m === m);
-    title(); drawTokens(); };
+    title(); chips(); drawTokens(); };
   $("#tkchips").onclick = e => { const b = e.target.closest(".chip"); if (!b) return; const k = b.dataset.k;
     tkHidden.has(k) ? tkHidden.delete(k) : tkHidden.add(k); chips(); drawTokens(); };
   $("#tkseg").onclick = e => { const b = e.target.closest("button"); if (b) setMode(b.dataset.m); };
@@ -1004,20 +1066,23 @@ function renderTokens() {
 function drawTokens() {
   const el = $("#tkplot"); if (!el) return;
   const W = Math.max(640, el.clientWidth), H = 380, m = {l: 70, r: 20, t: 14, b: 46};
-  const M = MEASURE[tkMode], ranged = tkMode !== "tokens";
-  const kinds = Object.keys(KIND).filter(k => !tkHidden.has(k));
+  const M = MEASURE[tkMode], K = M.kinds;
+  const kinds = Object.keys(K).filter(k => !tkHidden.has(k));
+  const days = tkMode === "laptop" ? DAYS.filter(d => d.hours) : tkMode === "households" ? DAYS : DAYS.filter(d => d.replies);
   // per day, or the running total up to each day
   const acc = {};
-  const rows = TK.days.map(d => {
-    const r = {day: d.day, replies: d.replies,
+  const rows = days.map(d => {
+    const r = {day: d.day, replies: d.replies, hours: d.hours,
       lo: kinds.reduce((a, k) => a + M.of(d, k, "low"), 0), hi: kinds.reduce((a, k) => a + M.of(d, k, "high"), 0)};
-    for (const k of Object.keys(KIND)) r[k] = M.of(d, k);
-    if (tkCum) for (const k of [...Object.keys(KIND), "lo", "hi", "replies"]) { acc[k] = (acc[k] || 0) + r[k]; r[k] = acc[k]; }
+    for (const k of Object.keys(K)) r[k] = M.of(d, k);
+    if (tkCum) for (const k of [...Object.keys(K), "lo", "hi", "replies", "hours"]) { acc[k] = (acc[k] || 0) + r[k]; r[k] = acc[k]; }
     return r;
   });
-  const tops = rows.map(r => Math.max(kinds.reduce((a, k) => a + r[k], 0), ranged && kinds.length ? r.hi : 0));
-  const ref = tkMode === "energy" && !tkCum ? TK.study_wh : null;
-  const ymax = Math.max(...tops, ref ? ref * 1.1 : 0) * 1.05 || 1;
+  if (!rows.length) { el.innerHTML = `<p class="empty-note">Nothing to plot.</p>`; return; }
+  const tops = rows.map(r => Math.max(kinds.reduce((a, k) => a + r[k], 0), M.ranged && kinds.length ? r.hi : 0));
+  const ref = tkCum ? null : tkMode === "energy" || tkMode === "laptop" ? {v: 2 * LAP.watts, t: `one two-hour study on your laptop, ${2 * LAP.watts} Wh`}
+    : tkMode === "households" ? {v: 1, t: `one day of an average Dutch home, ${TK.household_kwh.toFixed(2)} kWh`} : null;
+  const ymax = Math.max(...tops, ref ? ref.v * 1.1 : 0) * 1.05 || 1;
   const nice = v => { const e = 10 ** Math.floor(Math.log10(v)); return [1, 2, 2.5, 5, 10].map(f => f * e).find(x => x >= v); };
   const step = nice(ymax / 5);
   const X = i => m.l + (i + 0.15) * (W - m.l - m.r) / rows.length, bw = 0.7 * (W - m.l - m.r) / rows.length;
@@ -1027,23 +1092,23 @@ function drawTokens() {
   rows.forEach((r, i) => {
     let y = 0;
     for (const k of kinds) { const h = r[k]; if (h <= 0) continue;
-      g += `<rect x="${X(i)}" y="${Y(y + h)}" width="${bw}" height="${Math.max(0.5, Y(y) - Y(y + h))}" fill="${KIND[k].color}"/>`; y += h; }
-    if (ranged && kinds.length) { const cx = X(i) + bw / 2;
+      g += `<rect x="${X(i)}" y="${Y(y + h)}" width="${bw}" height="${Math.max(0.5, Y(y) - Y(y + h))}" fill="${K[k].color}"/>`; y += h; }
+    if (M.ranged && kinds.length) { const cx = X(i) + bw / 2;
       g += `<line x1="${cx}" x2="${cx}" y1="${Y(r.lo)}" y2="${Y(r.hi)}" stroke="var(--text-primary)" stroke-width="1.2"/>
             <line x1="${cx - 4}" x2="${cx + 4}" y1="${Y(r.hi)}" y2="${Y(r.hi)}" stroke="var(--text-primary)"/><line x1="${cx - 4}" x2="${cx + 4}" y1="${Y(r.lo)}" y2="${Y(r.lo)}" stroke="var(--text-primary)"/>`; }
     g += `<rect class="hit" data-i="${i}" x="${X(i) - 2}" y="${m.t}" width="${bw + 4}" height="${H - m.t - m.b}" fill="transparent"/>`;
-    if (rows.length <= 20 || i % Math.ceil(rows.length / 20) === 0)
+    if (rows.length <= 24 || i % Math.ceil(rows.length / 24) === 0)
       g += `<text x="${X(i) + bw / 2}" y="${H - m.b + 16}" text-anchor="middle">${r.day.slice(5)}</text>`;
   });
-  if (ref) g += `<line x1="${m.l}" x2="${W - m.r}" y1="${Y(ref)}" y2="${Y(ref)}" stroke="var(--text-secondary)" stroke-dasharray="5 4"/>
-    <text x="${W - m.r}" y="${Y(ref) - 5}" text-anchor="end">one two-hour study on your laptop, ${ref} Wh</text>`;
+  if (ref) g += `<line x1="${m.l}" x2="${W - m.r}" y1="${Y(ref.v)}" y2="${Y(ref.v)}" stroke="var(--text-secondary)" stroke-dasharray="5 4"/>
+    <text x="${W - m.r}" y="${Y(ref.v) - 5}" text-anchor="end">${ref.t}</text>`;
   g += `<text x="${(W + m.l) / 2}" y="${H - 6}" text-anchor="middle">day (month-day)</text>
         <text transform="translate(14 ${(H - m.b) / 2}) rotate(-90)" text-anchor="middle">${M.axis}</text>`;
   el.innerHTML = `<svg width="${W}" height="${H}">${g}</svg>`;
   el.onmousemove = e => { const t = e.target.closest(".hit"); if (!t) return hideTip(); const r = rows[+t.dataset.i];
-    showTip(e, `<b>${r.day}</b>${tkCum ? " (running total)" : ""}<br>${r.replies.toLocaleString("en-US")} replies<br>` +
-      Object.keys(KIND).map(k => `<span class="k">${esc(KIND[k].name)}:</span> ${M.fmt(r[k])}`).join("<br>") +
-      (ranged ? `<br><span class="k">shown kinds, range:</span> ${M.fmt(r.lo)} to ${M.fmt(r.hi)}` : "")); };
+    showTip(e, `<b>${r.day}</b>${tkCum ? " (running total)" : ""}<br>${(r.replies || 0).toLocaleString("en-US")} replies · ${(r.hours || 0).toFixed(1)} h of study trials<br>` +
+      Object.keys(K).map(k => `<span class="k">${esc(K[k].name)}:</span> ${M.fmt(r[k])}`).join("<br>") +
+      (M.ranged ? `<br><span class="k">shown kinds, range:</span> ${M.fmt(r.lo)} to ${M.fmt(r.hi)}` : "")); };
   el.onmouseleave = hideTip;
 }
 
