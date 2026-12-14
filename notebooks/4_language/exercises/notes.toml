@@ -168,6 +168,6 @@ sure = "plausible"
 
 [["paul-14-similar-neighbours-squeeze".notes]]
 q = "Is the gain from the neighbours smaller at width 64 than at 512?"
-a = "Not run yet. Two forces: the votes are better with more numbers to compare on (my expectation), but a weak 64-wide model has more room for a second opinion. Read it as on minus off per width."
+a = "The opposite of my prediction. Gain from the neighbours (5 runs per setting, sd 0.003-0.013): +6.3 points at 64 (0.589 to 0.651), +2.6 at 128, +1.3 at 256, -0.2 at 512 (hash, 0.674 against 0.673). Most of it lands on areas 4 (+0.29 at 64) and 10 (+0.12 to +0.20). Why: open, to be explained in my own words first."
 sure = "open"
 predicted = "I expect the gain to be smaller at 64: similarity has more information at higher widths."
