@@ -175,6 +175,6 @@ mine = "At width 64 there is more room for a second opinion to fill."
 
 [["paul-15-building-depth".notes]]
 q = "Do hidden layers fill the room the neighbours filled at widths 64 and 128, and does more depth help?"
-a = "Not run yet. Hidden layers (Linear -> GELU, with skip + LayerNorm) can bend the borders like the neighbours did, at 12K-172K FLOPs instead of 516K-1M; but they must learn their bends from 4,000 opinions, so they can also overfit."
+a = "Ran 55 trials (about 7 per setting). Mean macro F1 by depth 0/1/3/5: width 64 0.564/0.615/0.614/0.601, width 128 0.626/0.664/0.658/0.645. One hidden layer adds +5.1 (64) and +3.8 (128) points; more layers add nothing and lose a little. Against the neighbours of study 14: at 64 the neighbours stay ahead (0.651 vs 0.615), at 128 it is a tie (0.661 vs 0.664), for 12K-41K FLOPs instead of 516K-1M. The best single run (128, depth 3, 0.693) reran at 0.647: a lucky draw. The learning curves show the dense models overfit (train loss keeps falling, validation loss rises after epoch 6-12). Why depth does not help, and why the neighbours win at 64: left open for your explanation."
 sure = "open"
 predicted = "Better than the neighbours, because it can draw the border with a bend."
