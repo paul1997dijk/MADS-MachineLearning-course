@@ -65,7 +65,9 @@ The choices of this design:
   opinion cards, the mean of their bge chunks, as 4.4 retrieves chunks), 13 shares that
   add up to 1, concatenated beside the opinion's vector. A closer neighbour counts more.
   The index holds the training opinions of the run (`remember`, called by `make_model`);
-  while training an opinion never finds itself in it;
+  while training an opinion never finds itself in it. With `vote_space` "squeezed" the
+  cards are compared on the `width` numbers of the projection instead of all 1024, which
+  costs 2 x n_train x `width` FLOPs instead of 2 x n_train x 1024;
 - `handicap`: while training, this much is subtracted from the scores of the areas in
   `FOCUS_AREAS` (4, 6, 9, 10) before the loss, so the model learns to give them higher
   scores; predictions are made without it, so those areas win more doubtful opinions
@@ -145,6 +147,9 @@ class Config:
     middle_k: int = 6  # chunks around the middle of an opinion that `middle` keeps
     neighbours: bool = False
     k: int = 5  # training opinions that vote with `neighbours`
+    # where `neighbours` compares: "full", all 1024 numbers of the cards (2 x n_train x
+    # 1024 FLOPs); "squeezed", the `width` numbers the projection makes of them
+    vote_space: Literal["full", "squeezed"] = "full"
     handicap: float = 0.0  # subtracted, while training, from the scores of FOCUS_AREAS
 
 
@@ -515,8 +520,12 @@ class Opinion(nn.Module):
         return torch.cat([opinion, shares], dim=-1)
 
     def remember(self, cards: Float[Tensor, "n {self.dim}"], labels: Tensor) -> None:
-        """The index of `neighbours`: one card per training opinion and its area."""
-        self.index_cards = nn.functional.normalize(cards.float(), dim=-1)
+        """The index of `neighbours`: one card per training opinion and its area, squeezed
+        by the projection when `vote_space` is "squeezed" (so call it after `choose`)."""
+        cards = cards.float()
+        if self.config.vote_space == "squeezed":
+            cards = self.projection(cards.to(self.index_cards.device))
+        self.index_cards = nn.functional.normalize(cards, dim=-1)
         self.index_labels = labels.long()
 
     @option("neighbours")
@@ -529,7 +538,10 @@ class Opinion(nn.Module):
         """The areas of the k nearest training opinions, closer ones weighing more"""
         if not len(self.index_cards):
             raise ValueError("Opinion: neighbours needs an index; call remember first")
-        card = nn.functional.normalize(masked_mean(chunks, mask), dim=-1)
+        card = masked_mean(chunks, mask)
+        if self.config.vote_space == "squeezed":  # the squeezers are linear: mean first
+            card = self.projection(card)
+        card = nn.functional.normalize(card, dim=-1)
         near = card @ self.index_cards.T  # cosine similarity to every training card
         if self.training:  # an opinion of the index never finds itself
             near = near.masked_fill(near > 0.9999, -2.0)
