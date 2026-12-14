@@ -172,3 +172,9 @@ a = "The opposite of my prediction. Gain from the neighbours (5 runs per setting
 sure = "fairly sure"
 predicted = "I expect the gain to be smaller at 64: similarity has more information at higher widths."
 mine = "At width 64 there is more room for a second opinion to fill."
+
+[["paul-15-building-depth".notes]]
+q = "Do hidden layers fill the room the neighbours filled at widths 64 and 128, and does more depth help?"
+a = "Not run yet. Hidden layers (Linear -> GELU, with skip + LayerNorm) can bend the borders like the neighbours did, at 12K-172K FLOPs instead of 516K-1M; but they must learn their bends from 4,000 opinions, so they can also overfit."
+sure = "open"
+predicted = "Better than the neighbours, because it can draw the border with a bend."
