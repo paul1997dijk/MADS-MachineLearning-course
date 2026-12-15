@@ -935,8 +935,14 @@ function focusHeat(s, k) {
   }
   return h + `</div><div class="legend">mean ${metric} per setting ${lo.toFixed(2)} <span class="ramp">${[1,2,3,4,5,6,7].map(k => `<span style="background:var(--seq-${k})"></span>`).join("")}</span> ${hi.toFixed(2)} · darker is better</div>`;
 }
+// which focus studies show: the index of one, or -1 for all of them
+let focusPick = DATA.focus.length > 1 ? -1 : 0;
 function renderFocus() {
-  $("#main").innerHTML = DATA.focus.map((f, k) => {
+  const label = f => { const st = DATA.studies.find(s => s.name === f.name); return st ? st.label : f.name; };
+  const pick = DATA.focus.length > 1 ? `<div class="seg" id="focusseg">${DATA.focus.map((f, k) =>
+    `<button data-k="${k}" aria-pressed="${focusPick === k}">${esc(label(f))}</button>`).join("")}<button data-k="-1" aria-pressed="${focusPick === -1}">${DATA.focus.length === 2 ? "both" : "all"}</button></div>` : "";
+  $("#main").innerHTML = pick + DATA.focus.map((f, k) => {
+    if (focusPick !== -1 && k !== focusPick) return "";
     const i = DATA.studies.findIndex(s => s.name === f.name);
     const s = DATA.studies[i];
     const link = n => { const j = DATA.studies.findIndex(o => o.name === n);
@@ -966,7 +972,9 @@ function renderFocus() {
       ${f.open_questions ? `<p class="hint" style="margin-top:12px">Still open</p><ul>${f.open_questions.map(t => `<li>${cites(t, k)}</li>`).join("")}</ul>` : ""}</section>` : ""}
     ${f.refs ? `<section class="card"><h2>References</h2><ol class="refs">${f.refs.map((r, n) => `<li id="ref-${k}-${n + 1}">${esc(r.cite)}${r.url ? ` <a href="${esc(r.url)}" target="_blank" rel="noopener">${esc(r.url)}</a>` : ""}</li>`).join("")}</ol></section>` : ""}`;
   }).join("");
-  $("#main").onclick = e => { const a = e.target.closest("a.ref"); if (!a) return;
+  $("#main").onclick = e => { const b = e.target.closest("#focusseg button");
+    if (b) { focusPick = +b.dataset.k; renderFocus(); return; }
+    const a = e.target.closest("a.ref"); if (!a) return;
     e.preventDefault(); const el = document.getElementById("ref-" + a.dataset.ref);
     if (el) { el.scrollIntoView({behavior: "smooth", block: "center"}); el.style.background = "color-mix(in srgb, var(--focus) 15%, transparent)"; setTimeout(() => el.style.background = "", 1600); } };
 }

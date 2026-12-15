@@ -78,3 +78,79 @@ refs = [
   { cite = "Yang et al. (2022). Tensor Programs V: Tuning Large Neural Networks via Zero-Shot Hyperparameter Transfer (μP).", url = "https://arxiv.org/abs/2203.03466" },
   { cite = "LeCun, Bottou, Orr & Müller (1998). Efficient BackProp. In Neural Networks: Tricks of the Trade (on input scale and learning speed).", url = "https://doi.org/10.1007/3-540-49430-8_2" },
 ]
+
+["paul-13-smarttruncation-hash-page-squeezer"]
+title = "Smarter cheap squeezers: best, hash and the middle pages"
+heat = { rows = ["middle", "projection"], cols = "width" }
+
+why_focus = '''
+Study 13 took over the cheap end of the Pareto front from study 7. Four of the points on
+the front between 2.4K and 15.9K FLOPs are its runs: <i>best</i> with only the middle pages at
+width 64 (2,432 FLOPs, macro F1 0.534), and <i>best</i> on all pages at width 64 (3,968
+FLOPs, 0.603), 128 (7,936, 0.646) and 256 (15,872, 0.676). These models cost the same as the
+<i>first</i> models of study 7, and are better. Studies 14 and 15 build on its <i>best</i>
+squeezer.
+'''
+
+question = '''
+Study 12 showed that the narrow <i>first</i> models are cheap but weak, and that lr decay
+does not help them. Can a <b>smarter choice of which numbers to keep</b> make them better
+<b>without adding FLOPs</b>? Three squeezers, all without learned weights and all at the
+same cost: <i>first</i> (the first w numbers), <i>best</i> (the w numbers that separate the
+13 areas best on the training opinions) and <i>hash</i> (every one of the 1024 numbers
+added, with a random sign, into one of w buckets). A second axis tests the page test of
+study 6: does reading only the <b>6 middle pages</b> save FLOPs without losing much? A grid
+of 3 × 4 widths × 2 = 24 settings, with 60 runs in one hour, so 2 or 3 runs per setting.
+'''
+
+road = [
+  { study = "paul-6-squeezers-front-last-page", text = "Three squeezers (learned, random, first) aim for a model smaller than the head. The page test also finds that, on long opinions, the <b>middle pages</b> tell the area best." },
+  { study = "paul-7-smallsqueeze-width-lr-search", text = "<b>Width is the big knob</b>, and <i>first</i> at width 64 and 128 lands on the Pareto front at 3,968 and 7,936 FLOPs. But <i>first</i> keeps an arbitrary prefix: only 49% of the numbers that best separate the areas are among the first 512." },
+  { study = "paul-12-first-squeezer-lrdecay", text = "lr decay <b>hurts</b> the narrow <i>first</i> models (64 at decay 0.8: 0.427 against 0.558). Training them for longer or more gently is not the way: the bottleneck is <b>which numbers</b> get through." },
+  { study = "paul-13-smarttruncation-hash-page-squeezer", text = "So: keep the same number of numbers, but choose them smarter (<i>best</i>) or mix all of them in for free (<i>hash</i>), and test the middle pages as a saving." },
+]
+
+idea_note = '''
+Your words: "looking into what different squeezers might bring to the table". Expected: "I
+expect that the smart truncation squeezer has potential".
+'''
+
+design = [
+  { stage = "input", shape = "B × n × 1024", how = "Every opinion is a stack of pages (512 tokens each, at most 234). Every page is one frozen bge-large vector of 1024 numbers.", why = "bge puts texts with the same meaning close together [1]; with a frozen card and a small head, the model is a linear probe on it [2]." },
+  { stage = "middle pages (option)", shape = "B × n × 1024 → B × 6 × 1024", how = "Keep only the 6 pages around the middle of the opinion (all of them if it has 6 or fewer). Off: every page is read.", why = "Study 6's page test: on long opinions the middle pages alone predict the area best (accuracy). Fewer pages means fewer FLOPs in the squeeze and the aggregate, but not in the classifier." },
+  { stage = "squeeze: first", shape = "B × n × 1024 → B × n × w", how = "Keep x[..., :w]: 0 parameters, almost 0 FLOPs.", why = "A prefix only carries the meaning if the model was trained to put it there, as Matryoshka embeddings are [3]; bge was not, so it is an arbitrary subset, which may keep or miss the few very large \"rogue\" dimensions [4]." },
+  { stage = "squeeze: best", shape = "B × n × 1024 → B × n × w", how = "Once, before training: every one of the 1024 numbers gets an ANOVA F-score on the training opinions (the mean card of each opinion, against its area), and the w highest are kept. Then the same as <i>first</i>: an index, 0 parameters, almost 0 FLOPs. Validation is never looked at.", why = "Filter feature selection: rank each feature by how well it separates the classes on its own, and keep the top [5]. The F-score is between-area variance over within-area variance, Fisher's test. It ignores redundancy: two numbers that say the same thing both get a high score [5]." },
+  { stage = "squeeze: hash", shape = "B × n × 1024 → B × n × w", how = "Every input number i has a fixed bucket h(i) in 0..w−1 and a fixed sign ±1; bucket j is the signed sum of the numbers that hash to it (1024/w of them). 0 parameters, 1024 additions per page (not counted as FLOPs, which count only multiplications).", why = "The hashing trick [6]: the random signs make the inner products of hashed vectors unbiased estimates of the originals. It is the sparsest form of a random projection [7, 8], related to the dice of study 7, but each number lands in only one bucket instead of all of them." },
+  { stage = "chunk dropout 0.3", shape = "B × n × w", how = "While training, 30% of every page's numbers are set to 0 and the rest scaled by 1/0.7.", why = "Dropout keeps the head from leaning on a few numbers [9]; study 5 found 0.3 best." },
+  { stage = "weighted aggregate", shape = "B × n × w → B × w", how = "A learned query scores every page, a softmax turns the scores into weights, and the opinion's card is the weighted mean of its pages.", why = "Attention pooling, as in Hierarchical Attention Networks [10]; as multiple-instance learning, it lets the telling pages count more [11]." },
+  { stage = "classify", shape = "B × w → B × 13", how = "Linear w → 13, cross-entropy, AdamW at lr 0.01 without decay, early stopping on validation.", why = "The objective is macro F1, so a small area counts as much as a big one [12]." },
+]
+
+findings = [
+  "<b>Your expectation held where it matters: <i>best</i> beats <i>first</i> at the narrow widths.</b> On all pages: width 64 0.589 against 0.559 (+3.0 points), 128 0.644 against 0.615 (+2.9), at the same cost. At 256 and 512 they are about equal (0.669 against 0.665, 0.665 against 0.659).",
+  "<b>Hash brings nothing over <i>first</i>:</b> 0.557, 0.598, 0.654 and 0.667 at widths 64 to 512. It is level with <i>first</i> at 64, 256 and 512 and below it at 128.",
+  "<b>The middle pages cost about 5 points</b> everywhere (for example best 128: 0.644 → 0.583) and save only about 40% of the FLOPs (7,936 → 4,864), because most FLOPs sit in the parts that do not shrink with the pages. Accuracy on long opinions (the page test) is not macro F1 on all opinions.",
+  "<b>The winner (hash, 512, all pages) reran at 0.683 against a baseline of 0.659</b>, but in the search hash 512 and best 512 are within noise of each other. With 2 or 3 runs per setting, differences under about 0.02 are noise.",
+  "<b>On the Pareto front</b>, <i>best</i> at 64, 128 and 256 replaced study 7's <i>first</i> models: the same FLOPs, 3 to 4 points higher. Studies 14 (neighbours) and 15 (depth) start from these models.",
+]
+
+open_questions = [
+  "Why does choosing the numbers smartly help a lot at width 64 and hardly at 512? (Hint: how many of best's 512 numbers are already in the first 512?)",
+  "Hash mixes every number in, dice (study 7) too, but only dice beat first. What is different about how they mix?",
+  "Why do the middle pages lose macro F1, when the page test said they are the most telling? (Hint: which areas need a passage that can stand anywhere?)",
+]
+
+refs = [
+  { cite = "Xiao, Liu, Zhang, Muennighoff, Lian & Nie (2023). C-Pack: Packed Resources for General Chinese Embeddings (the BGE models). SIGIR 2024.", url = "https://arxiv.org/abs/2309.07597" },
+  { cite = "Alain & Bengio (2016). Understanding intermediate layers using linear classifier probes.", url = "https://arxiv.org/abs/1610.01644" },
+  { cite = "Kusupati et al. (2022). Matryoshka Representation Learning. NeurIPS 2022.", url = "https://arxiv.org/abs/2205.13147" },
+  { cite = "Timkey & van Schijndel (2021). All Bark and No Bite: Rogue Dimensions in Transformer Language Models Obscure Representational Quality. EMNLP 2021.", url = "https://aclanthology.org/2021.emnlp-main.372" },
+  { cite = "Guyon & Elisseeff (2003). An Introduction to Variable and Feature Selection. JMLR 3.", url = "https://jmlr.org/papers/v3/guyon03a.html" },
+  { cite = "Weinberger, Dasgupta, Langford, Smola & Attenberg (2009). Feature Hashing for Large Scale Multitask Learning. ICML 2009.", url = "https://arxiv.org/abs/0902.2206" },
+  { cite = "Achlioptas (2003). Database-friendly random projections: Johnson-Lindenstrauss with binary coins. Journal of Computer and System Sciences 66(4).", url = "https://doi.org/10.1016/S0022-0000(03)00025-4" },
+  { cite = "Li, Hastie & Church (2006). Very Sparse Random Projections. KDD 2006.", url = "https://doi.org/10.1145/1150402.1150436" },
+  { cite = "Srivastava, Hinton, Krizhevsky, Sutskever & Salakhutdinov (2014). Dropout: a simple way to prevent neural networks from overfitting. JMLR 15.", url = "https://jmlr.org/papers/v15/srivastava14a.html" },
+  { cite = "Yang, Yang, Dyer, He, Smola & Hovy (2016). Hierarchical Attention Networks for Document Classification. NAACL 2016.", url = "https://aclanthology.org/N16-1174" },
+  { cite = "Ilse, Tomczak & Welling (2018). Attention-based Deep Multiple Instance Learning. ICML 2018.", url = "https://arxiv.org/abs/1802.04712" },
+  { cite = "Sokolova & Lapalme (2009). A systematic analysis of performance measures for classification tasks. Information Processing & Management 45(4).", url = "https://doi.org/10.1016/j.ipm.2009.03.002" },
+]
