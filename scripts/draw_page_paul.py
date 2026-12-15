@@ -1307,6 +1307,107 @@ def join_op(designs: ModuleType, stage: str) -> str:
     return "‖"
 
 
+SPACE_CSS = (
+    "<style>.kit-space{margin:.4em 0 .8em;font-size:13px}"
+    ".kit-space h5{margin:0 0 .3em;font-size:13px}"
+    ".kit-space .ax{display:grid;grid-template-columns:minmax(7em,max-content) minmax(0,1fr);"
+    "gap:6px 10px;align-items:center;padding:4px 6px;border-radius:8px;margin-bottom:4px}"
+    ".kit-space .ax.opt{border:1.5px dashed #d9822b}"
+    ".kit-space .nm{font-weight:600}.kit-space .nm small{display:block;font-weight:400;opacity:.75}"
+    ".kit-space .vals{display:flex;flex-wrap:wrap;gap:6px}"
+    ".kit-space .v{position:relative;overflow:hidden;min-width:4.2em;padding:3px 8px 5px;"
+    "border:1px solid rgba(127,127,127,.45);border-radius:6px;font-variant-numeric:tabular-nums;line-height:1.25}"
+    ".kit-space .v b{display:block}.kit-space .v span{font-size:11px;opacity:.75}"
+    ".kit-space .v i{position:absolute;left:0;bottom:0;height:3px;background:#d9822b}"
+    ".kit-space .v.best{border:2px solid #d9822b}"
+    ".kit-space .v.none{opacity:.45}"
+    ".kit-space .sum{opacity:.8;margin:.2em 0 0}</style>"
+)
+
+
+def space_panel(s: Study, stage_axis: dict[str, str]) -> str:
+    """The search space of study `s`: per searched axis its values, each with the runs
+    it got and their mean objective (the bar shows it against the axis's other values),
+    the best trial's value framed; an axis that switches a stage on or off stands in a
+    dashed frame like its stage."""
+    searched = {n: a for n, a in s.axes.items() if a.searched}
+    if not searched:
+        return ""
+    stage_of = {axis: stage for stage, axis in stage_axis.items()}
+    # an axis named after an option (dense_depth after dense) only acts while it is on
+    parent = {
+        n: o for n in searched for o in stage_of if n != o and n.startswith(o + "_")
+    }
+    rows = []
+    for name, axis in searched.items():
+        values: dict[str, list[float]] = {}
+        for t in s.trials:
+            on = (
+                name not in parent
+                or str(t.params.get(parent[name], s.axes[parent[name]].fixed)).lower()
+                == TRUE
+            )
+            if on and name in t.params and t.value is not None:
+                values.setdefault(str(t.params[name]).lower(), []).append(
+                    float(t.value)
+                )
+        if axis.choices:
+            shown = [c.strip() for c in axis.choices]
+        else:
+            shown = sorted(values, key=lambda v: float(typed(v)))  # ty: ignore[invalid-argument-type]
+        means = {v: sum(x) / len(x) for v, x in values.items()}
+        lo, hi = (min(means.values()), max(means.values())) if means else (0.0, 0.0)
+        best = str(s.best.get(name, "")).lower()
+        pills = []
+        for v in shown:
+            key = v.lower()
+            runs = values.get(key, [])
+            if s.trials and not runs:
+                pills.append(
+                    f"<div class='v none'><b>{html.escape(v)}</b><span>not run</span></div>"
+                )
+                continue
+            m = means.get(key)
+            width = 100 if hi == lo or m is None else 15 + 85 * (m - lo) / (hi - lo)
+            info = f"{len(runs)} runs · {m:.3f}" if m is not None else "not run yet"
+            bar = f"<i style='width:{width:.0f}%'></i>" if m is not None else ""
+            cls = "v best" if s.trials and key == best else "v"
+            pills.append(
+                f"<div class='{cls}'><b>{html.escape(v)}</b><span>{info}</span>{bar}</div>"
+            )
+        where = (
+            f"<small>@option of stage {html.escape(stage_of[name])}</small>"
+            if name in stage_of
+            else f"<small>counted while {html.escape(parent[name])} is on</small>"
+            if name in parent
+            else (
+                f"<small>{html.escape(axis.text())}</small>" if not axis.choices else ""
+            )
+        )
+        cls = "ax opt" if name in stage_of else "ax"
+        rows.append(
+            f"<div class='{cls}'><div class='nm'>{html.escape(name)}{where}</div>"
+            f"<div class='vals'>{''.join(pills)}</div></div>"
+        )
+    size = 1
+    for a in searched.values():
+        size *= len(a.choices) if a.choices else 0
+    combos = {tuple(str(t.params.get(n)) for n in searched) for t in s.trials}
+    if s.trials:
+        tried = (
+            f"{len(combos)} of {size} combinations ran"
+            if size
+            else f"{len(combos)} combinations ran"
+        )
+        summary = f"{tried}, in {len(s.trials)} runs. Per value: its runs and their mean objective; the bar compares the values of one axis; the framed value is the best trial's."
+    else:
+        summary = f"{size} combinations; not run yet." if size else "Not run yet."
+    return (
+        f"{SPACE_CSS}<div class='kit-space'><h5>The search space</h5>{''.join(rows)}"
+        f"<p class='sum'>{html.escape(summary)}</p></div>"
+    )
+
+
 def kit(s: Study, study: ModuleType, designs: ModuleType, harness: ModuleType) -> str:
     """The design of study `s` as a diagram of the diagram kit (`<nn-flow>`), from the
     same trace as the drawing as formulas: a stage is a block (or a bar when it leaves
@@ -1527,6 +1628,7 @@ def kit(s: Study, study: ModuleType, designs: ModuleType, harness: ModuleType) -
         f"<div class='kit-drawing'><h4>{html.escape(s.name)}</h4>"
         f"<p class='kit-idea'>{html.escape(s.idea)}</p>"
         f"<nn-flow>{''.join(parts)}</nn-flow>"
+        f"{space_panel(s, stage_axis)}"
         f"<p class='kit-note'><b>Searched</b> {html.escape('; '.join(searched) or 'nothing')}. "
         f"<b>Fixed</b> {html.escape(', '.join(fixed))}. "
         f"{n_params(s, study, harness, options)}.{html.escape(note)} "
