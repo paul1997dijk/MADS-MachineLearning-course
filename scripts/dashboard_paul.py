@@ -471,6 +471,11 @@ td.num, th.num { text-align: right; }
 .row2 { display: grid; grid-template-columns: 1fr; gap: 18px; }
 .drawing .kit-drawing h4, .drawing .kit-idea { display: none; }
 .drawing .kit-note { font-size: 12px; color: var(--text-secondary); }
+.focus-cols { display: grid; grid-template-columns: repeat(var(--n), minmax(0, 1fr)); gap: 16px; align-items: start; }
+.focus-cols > div { min-width: 0; }
+.focus-cols .heat { overflow-x: auto; }
+.focus-cols[style*="--n:2"] .stages td.shape, .focus-cols[style*="--n:2"] .stages td:first-child { white-space: normal; width: 7em; }
+@media (max-width: 900px) { .focus-cols { grid-template-columns: minmax(0, 1fr); } }
 .focus-head { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
 .road { list-style: none; margin: 0; padding: 0; border-left: 2px solid var(--line); }
 .road li { position: relative; padding: 0 0 12px 18px; }
@@ -941,13 +946,14 @@ function renderFocus() {
   const label = f => { const st = DATA.studies.find(s => s.name === f.name); return st ? st.label : f.name; };
   const pick = DATA.focus.length > 1 ? `<div class="seg" id="focusseg">${DATA.focus.map((f, k) =>
     `<button data-k="${k}" aria-pressed="${focusPick === k}">${esc(label(f))}</button>`).join("")}<button data-k="-1" aria-pressed="${focusPick === -1}">${DATA.focus.length === 2 ? "both" : "all"}</button></div>` : "";
-  $("#main").innerHTML = pick + DATA.focus.map((f, k) => {
+  const shown = DATA.focus.filter((_, k) => focusPick === -1 || k === focusPick).length;
+  $("#main").innerHTML = pick + `<div class="focus-cols" style="--n:${shown}">` + DATA.focus.map((f, k) => {
     if (focusPick !== -1 && k !== focusPick) return "";
     const i = DATA.studies.findIndex(s => s.name === f.name);
     const s = DATA.studies[i];
     const link = n => { const j = DATA.studies.findIndex(o => o.name === n);
       return j < 0 ? esc(n) : `<a href="#s${j + 1}">${esc(DATA.studies[j].label)}</a>`; };
-    return `
+    return `<div>
     <section class="card">
       <div class="focus-head"><h2>${s ? esc(s.label) + " · " : ""}${esc(f.title || f.name)}</h2>
         ${s ? `<a class="k" href="#s${i + 1}">${esc(f.name)}: open its tab →</a>` : `<span class="k">${esc(f.name)}</span>`}</div>
@@ -970,8 +976,8 @@ function renderFocus() {
       ${focusHeat(s, k)}</section>` : ""}
     ${f.findings ? `<section class="card"><h2>What it found</h2><ul class="findings">${f.findings.map(t => `<li>${cites(t, k)}</li>`).join("")}</ul>
       ${f.open_questions ? `<p class="hint" style="margin-top:12px">Still open</p><ul>${f.open_questions.map(t => `<li>${cites(t, k)}</li>`).join("")}</ul>` : ""}</section>` : ""}
-    ${f.refs ? `<section class="card"><h2>References</h2><ol class="refs">${f.refs.map((r, n) => `<li id="ref-${k}-${n + 1}">${esc(r.cite)}${r.url ? ` <a href="${esc(r.url)}" target="_blank" rel="noopener">${esc(r.url)}</a>` : ""}</li>`).join("")}</ol></section>` : ""}`;
-  }).join("");
+    ${f.refs ? `<section class="card"><h2>References</h2><ol class="refs">${f.refs.map((r, n) => `<li id="ref-${k}-${n + 1}">${esc(r.cite)}${r.url ? ` <a href="${esc(r.url)}" target="_blank" rel="noopener">${esc(r.url)}</a>` : ""}</li>`).join("")}</ol></section>` : ""}</div>`;
+  }).join("") + "</div>";
   $("#main").onclick = e => { const b = e.target.closest("#focusseg button");
     if (b) { focusPick = +b.dataset.k; renderFocus(); return; }
     const a = e.target.closest("a.ref"); if (!a) return;
