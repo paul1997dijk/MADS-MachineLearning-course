@@ -118,11 +118,15 @@ SPACE = Space(
     }
 )
 
-# How many minutes do you give this study, on this machine? The budget counts every
-# trial as a full MAX_EPOCHS at Colab's GPU speed (310 s), so 63 minutes hold 10 trials
-# (2 settings x 5 runs) after the baseline and the winner. Colab gave no GPU, so it runs
-# on the laptop's CPU (54 s an epoch against about 4 s): expect about 3-3.5 hours.
-MINUTES = 63
+# How many minutes do you give this study, on this machine? Colab gave no GPU, so it
+# runs on the laptop's CPU, and the budget counts with the laptop's own speed: the
+# median of this study's first 3 trials (about 1,440 s a trial, MEASURED_ON). Then 300
+# minutes hold 10 trials (2 settings x 5 runs) after the baseline and the winner; the
+# first 3 ran on 2026-12-16 13:19-14:23, the 7 left take about 2.5-3 hours.
+MINUTES = 300
+MEASURED_ON = (
+    "lesson5-study-paul-3-one-block-more-labels"  # None: the notebook's (Colab)
+)
 
 
 class Grid(optuna.samplers.BaseSampler):
@@ -258,6 +262,7 @@ def main() -> None:
         make_model,
         Path(designs.__file__).resolve(),
         sampler=Grid(GRID),
+        like=MEASURED_ON,
     )
     exercise.run()
 
