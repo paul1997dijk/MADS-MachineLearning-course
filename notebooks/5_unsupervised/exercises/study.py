@@ -44,8 +44,8 @@ STUDY = "paul-3-one-block-more-labels"
 # idea yours starts from: the exercise as handed out (below), or an idea of the class by
 # its name as `make dashboard LESSON=5` shows it: builds_on="blissful-bee-18".
 IDEA = Idea.of(
-    "1 unfrozen block at block lr 1e-4 on 1,000, 2,000 or 4,000 labels: is the data the "
-    "limit",
+    "1 unfrozen block at block lr 1e-4 on 2,000 or 4,000 labels (1,000 is study 2): is "
+    "the data the limit",
     builds_on="variegated-fossa-26",  # study 2: block lr 1e-4 the best at 1 block
 )
 
@@ -104,7 +104,7 @@ SPACE = Space(
         "encoder": "dinov2-small",
         "unfrozen": 1,  # study 1: 3 blocks cost 3x the FLOPs for about 5 points
         "start": "pretrained",
-        "n_labels": Choice([1000, 2000, 4000]),  # the question; 1,000 repeats study 2
+        "n_labels": Choice([2000, 4000]),  # the question; 1,000 ran in study 2 (0.753)
         "lr": 1e-3,
         "lr_blocks": 1e-4,  # study 2: 1e-4 (0.753) and 3e-5 (0.746) the best
         "schedule": "constant",  # a decay planned over MAX_EPOCHS breaks when patience stops early
@@ -119,10 +119,10 @@ SPACE = Space(
 )
 
 # How many minutes do you give this study, on this machine? The budget counts every
-# trial as a full MAX_EPOCHS: Colab measured 310 s for that, so 88 minutes hold 15
-# trials (3 settings x 5 runs) after the baseline and the winner. With more labels the
-# runs overfit later and patience stops them later: expect about 40-60 minutes.
-MINUTES = 88
+# trial as a full MAX_EPOCHS at Colab's GPU speed (310 s), so 63 minutes hold 10 trials
+# (2 settings x 5 runs) after the baseline and the winner. Colab gave no GPU, so it runs
+# on the laptop's CPU (54 s an epoch against about 4 s): expect about 3-3.5 hours.
+MINUTES = 63
 
 
 class Grid(optuna.samplers.BaseSampler):
@@ -150,7 +150,7 @@ class Grid(optuna.samplers.BaseSampler):
         return combo[self.names.index(param_name)]
 
 
-GRID = {"n_labels": [1000, 2000, 4000]}
+GRID = {"n_labels": [2000, 4000]}
 
 
 @dataclass
