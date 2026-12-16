@@ -13,9 +13,10 @@ predicted = "Accuracy goes up as more encoder blocks learn, because DINOv2 learn
 
 [["paul-1-unfreeze-blocks-simple".notes]]
 q = "At the same learning rate (1e-5), why does 1 block need 13-26 epochs to reach its best, while 3 blocks get there in 5-7?"
-a = "Best epoch per run: 1 block 13/17/19/21/26 (patience stopped them at 18-30 epochs); 2 blocks 8/8/11/15; 3 blocks 5/6/6/7/15. So the 10-epoch cap only held back the 1-block runs (accuracy at epoch 10: 0.65-0.68 against a best of 0.69-0.72). Why: left open for your explanation."
-sure = "open"
+a = "Best epoch per run: 1 block 13/17/19/21/26 (patience stopped them at 18-30 epochs); 2 blocks 8/8/11/15; 3 blocks 5/6/6/7/15. So the 10-epoch cap only held back the 1-block runs (accuracy at epoch 10: 0.65-0.68 against a best of 0.69-0.72). An epoch is 75 steps (2,400 images) in every setting; a 3-block epoch only takes longer on the clock (8.9 s against 3.1 s), and a model learns per step, not per second. Adam moves every trainable weight by about the learning rate per step whatever its gradient, so with 3 blocks about 3x as many weights move (5.3M against 1.8M) and a change in an earlier block carries through the blocks after it: the encoder as a whole changes more per step, adapts sooner, and also overfits sooner (lowest validation loss at epoch 4-5 against 11-13)."
+sure = "fairly sure"
 predicted = "A low learning rate for the blocks needs more epochs, so I removed the 10-epoch cap."
+mine = "A learning rate with a smaller reach into the encoder trains slower than the same learning rate with more blocks to it. (I also thought the 3-block epochs were longer: they take longer on the clock, but every epoch is the same 75 steps.)"
 
 [["paul-1-unfreeze-blocks-simple".notes]]
 q = "Why does the validation loss start rising at epoch 4-13 while the accuracy keeps going up for a few more epochs?"
