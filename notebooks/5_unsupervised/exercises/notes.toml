@@ -7,8 +7,9 @@
 
 [["paul-1-unfreeze-blocks-simple".notes]]
 q = "Why does accuracy go up as more encoder blocks learn, and why is the step from 2 to 3 blocks smaller than from 1 to 2?"
-a = "Ran on Colab (T4), 14 trials. Mean accuracy by unfrozen blocks 1/2/3: 0.709 (sd 0.010, 5 runs) / 0.745 (sd 0.012, 4) / 0.762 (sd 0.031, 5). Steps: +3.6 and +1.7 points; the second step is within the spread of 3 blocks (one run of 0.813 pulls its mean up, without it 0.749). Baseline (linear probe, frozen, 4,000 labels, 10 epochs): 0.531. Winner (3 blocks) reran at 0.806. No setting passed 90%. Why: left open for your explanation."
-sure = "open"
+a = "Ran on Colab (T4), 14 trials. Mean accuracy by unfrozen blocks 1/2/3: 0.709 (sd 0.010, 5 runs) / 0.745 (sd 0.012, 4) / 0.762 (sd 0.031, 5). Steps: +3.6 and +1.7 points; the second step is within the spread of 3 blocks (one run of 0.813 pulls its mean up, without it 0.749). Baseline (linear probe, frozen, 4,000 labels, 10 epochs): 0.531. Winner (3 blocks) reran at 0.806. No setting passed 90%. More trainable weights give diminishing returns. But every run drove its train loss to about 0 while the validation loss rose, so even 1 block is not short of capacity: with 1,000 labels the limit may be the data, not the size. Scaling laws (Kaplan et al. 2020) describe exactly this: the loss falls with model size only as long as the data grows along with it. Test: the same blocks at more labels (n_labels up to 4,000)."
+sure = "plausible"
+mine = "This is scaling laws in action."
 predicted = "Accuracy goes up as more encoder blocks learn, because DINOv2 learned on a different dataset during pretraining, so retraining more blocks gives it depth and learning for the CLEVR task; if 1 block passes 90% I move on with 1 block."
 
 [["paul-1-unfreeze-blocks-simple".notes]]
@@ -20,5 +21,5 @@ mine = "A learning rate with a smaller reach into the encoder trains slower than
 
 [["paul-1-unfreeze-blocks-simple".notes]]
 q = "Why does the validation loss start rising at epoch 4-13 while the accuracy keeps going up for a few more epochs?"
-a = "In every run the train loss falls to 0.00-0.25 and the validation loss is lowest at epoch 11-13 (1 block), 6-8 (2 blocks) or 4-5 (3 blocks), then rises; patience on accuracy keeps the best epoch a few epochs later. Why: left open for your explanation."
+a = "In every run the train loss falls to 0.00-0.25 and the validation loss is lowest at epoch 11-13 (1 block), 6-8 (2 blocks) or 4-5 (3 blocks), then rises; patience on accuracy keeps the best epoch a few epochs later. Why: left open (my answer so far: I do not know this for sure)."
 sure = "open"
