@@ -34,8 +34,9 @@ predicted = "Block lr behaves like a bell curve: accuracy goes up as the block l
 
 [["paul-2-one-block-lr-search".notes]]
 q = "Why is the step from 1e-5 to 3e-5 large (+3.8 points) and the step from 3e-5 to 1e-4 small (+0.7, within the spread), and where is the fall of the bell?"
-a = "The rise of the predicted bell shows; its fall does not, within 1e-5 to 1e-4: accuracy flattens instead of dropping. The peak lies at 3e-5 or above, and 3e-4 was left out, so whether it falls further up is not measured. Why: left open (my answer so far: I do not know)."
-sure = "open"
+a = "The rise of the predicted bell shows; its fall does not, within 1e-5 to 1e-4: accuracy flattens instead of dropping. The peak lies at 3e-5 or above, and 3e-4 was left out, so whether it falls further up is not measured. A larger lr makes a run faster, not higher: at 3e-5 and 1e-4 the train loss at the kept epoch is 0.03-0.2, so the model has nearly learned its 1,000 training images by heart, and from there those images have nothing left to teach. Speed then only reaches the same ceiling sooner (best epoch 9-14 against 4-10). At 1e-5 the head (lr 1e-3) memorised the images before the block had adapted much, so its ceiling is that of a barely changed block. The overlay is in artefacts/explainers/lr-speed-vs-ceiling.html. Test: more labels (n_labels) should lift the ceiling."
+sure = "fairly sure"
+mine = "The limit is the amount of data that it sees."
 
 [["paul-2-one-block-lr-search".notes]]
 q = "Why does a larger block lr reach its best epoch sooner, and what does that mean for a scheduler?"
