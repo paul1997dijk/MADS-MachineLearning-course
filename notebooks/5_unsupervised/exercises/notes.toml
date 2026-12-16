@@ -27,13 +27,14 @@ mine = "The model is overfitting on the current dataset: when testing on the val
 
 [["paul-2-one-block-lr-search".notes]]
 q = "Why does 1 block at block lr 1e-4 nearly match 3 blocks at 1e-5 (study 1), at a third of the FLOPs?"
-a = "Ran on Colab, 15 trials (5 per lr). Mean accuracy at 1 block, lr 1e-5 / 3e-5 / 1e-4: 0.708 (sd 0.014) / 0.746 (sd 0.011) / 0.753 (sd 0.010). 1e-5 repeats study 1's 1-block setting (0.709): the same result twice. 1 block at 1e-4 (0.753, 1.0 G FLOPs per image) against 3 blocks at 1e-5 in study 1 (0.762, or 0.749 without its one run of 0.813; 3.0 G FLOPs). Winner (1e-4) reran at 0.763; baseline 0.561. Why: left open for your explanation."
-sure = "open"
+a = "Ran on Colab, 15 trials (5 per lr). Mean accuracy at 1 block, lr 1e-5 / 3e-5 / 1e-4: 0.708 (sd 0.014) / 0.746 (sd 0.011) / 0.753 (sd 0.010). 1e-5 repeats study 1's 1-block setting (0.709): the same result twice. 1 block at 1e-4 (0.753, 1.0 G FLOPs per image) against 3 blocks at 1e-5 in study 1 (0.762, or 0.749 without its one run of 0.813; 3.0 G FLOPs). Winner (1e-4) reran at 0.763; baseline 0.561. It follows from study 1's explanation: how much the encoder changes per step is roughly the learning rate times the number of weights that move. 3 blocks at 1e-5 move about 5.3M weights by 1e-5; 1 block at 1e-4 moves about 1.8M weights by 1e-4, ten times as far. Not exactly the same thing: 3 blocks can also change the earlier features, 1 block only the last one; here that difference is within the spread."
+sure = "fairly sure"
+mine = "A larger learning rate does the same as a smaller learning rate for more blocks."
 predicted = "Block lr behaves like a bell curve: accuracy goes up as the block lr gets larger, because a larger step lets the block adapt faster, until some point where it starts hurting accuracy, because a too high learning rate steers the learning too fast; I want to find the optimum lr to start building a scheduler."
 
 [["paul-2-one-block-lr-search".notes]]
 q = "Why is the step from 1e-5 to 3e-5 large (+3.8 points) and the step from 3e-5 to 1e-4 small (+0.7, within the spread), and where is the fall of the bell?"
-a = "The rise of the predicted bell shows; its fall does not, within 1e-5 to 1e-4: accuracy flattens instead of dropping. The peak lies at 3e-5 or above, and 3e-4 was left out, so whether it falls further up is not measured. Why: left open for your explanation."
+a = "The rise of the predicted bell shows; its fall does not, within 1e-5 to 1e-4: accuracy flattens instead of dropping. The peak lies at 3e-5 or above, and 3e-4 was left out, so whether it falls further up is not measured. Why: left open (my answer so far: I do not know)."
 sure = "open"
 
 [["paul-2-one-block-lr-search".notes]]
