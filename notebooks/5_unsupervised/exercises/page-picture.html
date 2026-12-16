@@ -1,0 +1,567 @@
+<div class='paul-studies'><style>.paul-studies table td,.paul-studies table th{padding:4px 8px}.paul-studies table td{vertical-align:top}.paul-studies tbody tr.first{border-top:2px solid rgba(127,127,127,.6)}.paul-studies details svg{width:100%;height:auto;display:block;border-radius:14px}.paul-studies .kit-drawing h4{margin:0}.paul-studies .kit-idea,.paul-studies .kit-note{margin:.2em 0 .6em;font-size:13px;opacity:.8}.paul-studies summary{cursor:pointer;font-size:13px}</style><style>/* Diagram kit: <nn-flow> and the parts written inside it, drawn by nn-kit.js.
+   Colour is the kind of operation: blue mixes with learned weights, green carries
+   a state over positions, grey has no weights, amber joins two tensors. The
+   --nn-* variables live on :root so a page can draw a legend in the same colours. */
+:root{
+  --nn-ink:var(--course-ink,#111);--nn-muted:var(--course-muted,#5a544d);
+  --nn-paper:var(--course-paper,#f2f3ef);--nn-surface:var(--course-surface,#e8eae3);
+  --nn-orange:var(--course-orange,#c43a14);
+  --nn-mix:#0072B2;--nn-mix-bg:#dbe9f4;
+  --nn-state:#009E73;--nn-state-bg:#d7efe6;
+  --nn-plain:#8a857c;--nn-plain-bg:var(--nn-surface);
+  --nn-join:#E69F00;--nn-join-bg:#fbe6c8;
+  --nn-badge-ink:#fff;
+  --nn-mono:'JetBrains Mono',ui-monospace,monospace;
+}
+@media(prefers-color-scheme:dark){
+  :root:not([data-theme="light"]){
+    --nn-mix:#56B4E9;--nn-mix-bg:#1c3345;--nn-state:#3fd2a4;--nn-state-bg:#143a2d;
+    --nn-join-bg:#4a3a14;--nn-plain:#8f9a92;--nn-badge-ink:#111
+  }
+}
+:root[data-theme="dark"]{
+  --nn-mix:#56B4E9;--nn-mix-bg:#1c3345;--nn-state:#3fd2a4;--nn-state-bg:#143a2d;
+  --nn-join-bg:#4a3a14;--nn-plain:#8f9a92;--nn-badge-ink:#111
+}
+nn-flow{display:block;position:relative;font-family:var(--nn-mono);font-size:12.5px;color:var(--nn-ink)}
+nn-flow *{box-sizing:border-box}
+nn-flow:not([data-ready]){color:var(--nn-muted)}
+nn-flow:not([data-ready])::before{content:"diagram not drawn, is nn-kit.js linked? ";color:var(--nn-orange)}
+nn-flow:not([data-ready]) *{display:inline}
+
+nn-flow .nn-row{display:flex;align-items:center;padding:34px 0 12px;overflow-x:auto;overflow-y:hidden}
+nn-flow .nn-row.cap{padding-bottom:26px}
+nn-flow .nn-fit{display:flex;align-items:center;flex:0 0 auto}
+nn-flow .nn-row.framerow .nn-fit{flex:1 1 auto;min-width:0}
+nn-flow .nn-probe{position:absolute;left:0;top:0;visibility:hidden;width:max-content;overflow:visible;pointer-events:none}
+nn-flow .nn-u{display:flex;align-items:center;flex:0 0 auto}
+
+nn-flow .nn-t{position:relative;min-width:26px;height:2px;background:var(--nn-ink);margin:0 8px 0 2px;flex:0 0 auto}
+nn-flow .nn-t::after{content:"";position:absolute;right:-7px;top:-4px;border-left:8px solid var(--nn-ink);border-top:5px solid transparent;border-bottom:5px solid transparent}
+nn-flow .nn-t span{display:block;transform:translateY(-19px);padding:0 6px 0 4px;text-align:center;white-space:nowrap;font-size:11px;line-height:14px;color:var(--nn-muted)}
+nn-flow .nn-t.stub{min-width:22px}
+nn-flow .nn-t.wide{min-width:104px}
+nn-flow .nn-t.pad{margin-left:14px}
+nn-flow .nn-t.stub span{display:none}
+nn-flow .nn-t.noshape span,nn-flow .nn-tv.noshape span,nn-flow .nn-q{color:var(--nn-orange);font-weight:500}
+
+nn-flow .nn-b{border:1.5px solid;border-radius:6px;padding:7px 8px;white-space:nowrap;text-align:center;line-height:1.25;position:relative;background:var(--nn-paper);z-index:1;flex:0 0 auto}
+nn-flow .nn-b small{display:block;color:var(--nn-muted);font-size:10.5px}
+nn-flow .nn-b small.nn-q{color:var(--nn-orange)}
+nn-flow .nn-b.mix{background:var(--nn-mix-bg);border-color:var(--nn-mix)}
+nn-flow .nn-b.state{background:var(--nn-state-bg);border-color:var(--nn-state)}
+nn-flow .nn-b.plain{background:var(--nn-plain-bg);border-color:var(--nn-plain)}
+nn-flow .nn-b.nokind{border:1.5px dashed var(--nn-orange);background:var(--nn-paper)}
+nn-flow .nn-b.io{border:0;background:none;padding:0 2px;font-size:13px}
+nn-flow .nn-b.join{background:var(--nn-join-bg);border-color:var(--nn-join);border-radius:50%;width:30px;height:30px;padding:0;display:grid;place-items:center;font-size:17px;line-height:1}
+nn-flow .nn-cap{position:absolute;top:calc(100% + 4px);left:50%;transform:translateX(-50%);white-space:nowrap;font-size:10.5px;color:var(--nn-muted)}
+
+nn-flow .nn-bar{writing-mode:vertical-rl;background:var(--nn-plain-bg);border:1.5px solid var(--nn-plain);border-radius:4px;padding:7px 2px;font-size:10.5px;margin:0 -3px 0 -9px;z-index:1;position:relative;flex:0 0 auto}
+nn-flow .nn-bar .nn-impact{writing-mode:horizontal-tb;top:-22px;right:-16px}
+
+nn-flow .nn-frame{border:1.5px dashed var(--nn-muted);border-radius:8px;padding:24px 4px 12px 10px;position:relative;display:flex;align-items:center;margin-right:6px;flex:0 0 auto}
+nn-flow .nn-frame.loop{border-style:solid}
+nn-flow .nn-frame.skipfirst:not(.wrapped){padding-top:calc(26px + var(--p,20px))}
+nn-flow .nn-frame.wrapped{display:block;flex:1 1 0;min-width:0;margin-right:0;padding:24px 4px 4px 10px}
+nn-flow .nn-inner{display:block}
+nn-flow .nn-tab{position:absolute;top:-1px;left:-1px;background:var(--nn-ink);color:var(--nn-paper);font-size:10.5px;padding:2px 8px;border-radius:7px 0 7px 0;white-space:nowrap}
+
+nn-flow .nn-skip{position:relative;display:flex;align-items:center;padding-top:var(--p,20px);margin-top:calc(-1 * var(--p,20px))}
+nn-flow .nn-skip::before{content:"";position:absolute;left:12px;right:15px;top:2px;height:calc(50% + var(--p,20px) / 2 - 2px);border:1.5px solid var(--nn-join);border-bottom:0;border-radius:10px 10px 0 0}
+
+nn-flow .nn-impact{position:absolute;top:-12px;right:-10px;background:var(--nn-orange);color:var(--nn-badge-ink);border-radius:9px;font-size:10px;padding:1px 6px;white-space:nowrap;z-index:2;line-height:1.4}
+
+nn-flow .nn-side{position:absolute;bottom:100%;left:50%;transform:translateX(-50%);display:flex;flex-direction:column;align-items:center;font-size:12.5px;line-height:1.25}
+nn-flow .nn-tv{width:2px;height:24px;background:var(--nn-ink);position:relative}
+nn-flow .nn-tv::after{content:"";position:absolute;bottom:-1px;left:-4px;border-top:8px solid var(--nn-ink);border-left:5px solid transparent;border-right:5px solid transparent}
+nn-flow .nn-tv span{position:absolute;left:8px;top:2px;white-space:nowrap;font-size:11px;color:var(--nn-muted)}
+
+/* A mixture of experts: lanes side by side between two rails, summed in a Σ. */
+nn-flow .nn-experts{display:flex;align-items:center;flex:0 0 auto}
+nn-flow .nn-lanes{display:flex;flex-direction:column;align-items:stretch;flex:0 0 auto}
+nn-flow .nn-lane{position:relative;display:flex;align-items:center;padding:7px 0 7px 2px}
+nn-flow .nn-lane::before,nn-flow .nn-lane::after{content:"";position:absolute;top:0;bottom:0;width:2px;background:var(--nn-ink)}
+nn-flow .nn-lane::before{left:0}
+nn-flow .nn-lane::after{right:0}
+nn-flow .nn-lane:first-child::before,nn-flow .nn-lane:first-child::after{top:50%}
+nn-flow .nn-lane:last-child::before,nn-flow .nn-lane:last-child::after{bottom:50%}
+nn-flow .nn-lane .nn-rest{flex:1 1 auto;min-width:22px;height:2px;background:var(--nn-ink)}
+nn-flow .nn-lane .nn-nr{position:absolute;left:7px;top:50%;transform:translateY(-17px);font-size:9.5px;color:var(--nn-muted)}
+nn-flow .nn-lane .nn-t.stub{min-width:30px}
+nn-flow .nn-lane.more{justify-content:center;gap:10px;padding:2px 0;color:var(--nn-muted)}
+nn-flow .nn-lane.more .nn-more{font-size:18px;line-height:1;transform:rotate(90deg)}
+nn-flow .nn-lane.more small{font-size:11px;color:var(--nn-ink)}
+nn-flow .nn-experts>.nn-t{margin-left:0}
+
+nn-flow .nn-gains{margin:0 0 4px;font-size:11px;color:var(--nn-muted);overflow-wrap:anywhere}
+</style><script>/* Diagram kit. A student writes <nn-flow> with the parts inside it; this file draws them.
+
+   <nn-flow [fragment] [shape="B × 256"]>   a left-to-right chain of parts
+   <nn-in [shape=".."]>label                a tensor entering or leaving the chain
+   <nn-block kind="mix|state|plain" out=".." [sub=".."]>label
+   <nn-bar>label                            leaves the shape alone
+   <nn-skip [out=".."]>..parts..            input goes round the parts and is added back
+   <nn-join op="+|×|‖" [out=".."] [label=".."]>[<nn-side out=".." [kind] [sub]>label</nn-side>]
+   <nn-opt name="..">..parts..              a dashed frame: the search may leave it out
+   <nn-loop times="3" [note=".."] [out=".."]>..parts..   a solid frame drawn once
+   <nn-experts n="8" [top="2"] [show="8"] [out=".."]>     a mixture of experts: every expert on a lane of its own
+     ..parts..                              what one expert runs, drawn on each lane; or
+     <nn-expert>..parts..</nn-expert>       one per expert, where the experts differ
+     <nn-side out="B × 8">router</nn-side>  what makes the weights, into the Σ that sums the experts
+   gained="+4.3" by="idea-name"             a measured number on a block, bar or side stream
+
+   An arrow carries the shape after the part before it. A block or ‖ join without `out`
+   leaves the shape unknown and the next arrow reads "shape?". The arrow after a bar is
+   bare, because the arrow before the bar already carries the shape. A fragment is a
+   chain drawn open at both ends, with bare arrows in and out. A block without a valid
+   `kind`, and anything that is not a part, is drawn as an orange "?" part.
+
+   Experts run side by side on the same input, so they are lanes, never a loop. Up to
+   `show` of them (8 unless given) are all drawn; with more, the first two and the last
+   stand for the rest, with ⋯ and the number between them.
+
+   A chain wider than its column continues on a new row, marked ↵ and ↳. A frame wider
+   than its column lays its parts out in rows of its own inside the frame. */
+(() => {
+  'use strict';
+
+  const TAGS = ['in', 'block', 'bar', 'skip', 'join', 'opt', 'loop', 'side', 'experts', 'expert'];
+  const EXPERTS_SHOWN = 8;
+  const KINDS = ['mix', 'state', 'plain'];
+  const BREAK_RESERVE = 44;
+  const CONTINUE_WIDTH = 64;
+  const AFTER_WIDTH = 110;
+  const FRAME_INSET = 24;
+  const ARROW_WIDTH = 36;
+  const MIN_ZOOM = 0.6;
+  const SKIP_PAD = 20;
+  const SKIP_STEP = 14;
+
+  const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  const squash = (s) => s.replace(/\s+/g, ' ').trim();
+  const total = (u) => u.pre + u.html + u.after;
+  const unit = (html, extra) => Object.assign({ pre: '', html, after: '' }, extra);
+
+  /* ---- reading the written parts into plain objects ---- */
+
+  function isPart(el) {
+    return TAGS.some((t) => el.localName === 'nn-' + t);
+  }
+
+  // Parts, plus an "unknown" node for any other element or loose text.
+  function readKids(el, owner) {
+    const kids = [];
+    el.childNodes.forEach((child) => {
+      if (child.nodeType === 1 && isPart(child)) {
+        kids.push(read(child));
+      } else if (child.nodeType === 1) {
+        console.warn(`nn-kit: <${child.localName}> inside <${owner}> is not a part of the kit`);
+        kids.push({ tag: 'unknown', text: child.localName, kids: [] });
+      } else if (child.nodeType === 3 && squash(child.textContent)) {
+        console.warn(`nn-kit: loose text "${squash(child.textContent)}" inside <${owner}> is not a part of the kit`);
+        kids.push({ tag: 'unknown', text: squash(child.textContent), kids: [] });
+      }
+    });
+    return kids;
+  }
+
+  function read(el) {
+    const tag = el.localName.replace(/^nn-/, '');
+    const attr = (name) => (el.hasAttribute(name) ? el.getAttribute(name) : undefined);
+    const rawKind = attr('kind');
+    const node = {
+      tag,
+      text: '',
+      kids: [],
+      kind: KINDS.includes(rawKind) ? rawKind : tag === 'side' && rawKind === undefined ? 'mix' : 'nokind',
+      out: attr('out'),
+      shape: attr('shape'),
+      sub: attr('sub'),
+      op: attr('op') || '+',
+      label: attr('label'),
+      name: attr('name'),
+      times: attr('times'),
+      n: attr('n'),
+      top: attr('top'),
+      show: attr('show'),
+      note: attr('note'),
+      gained: attr('gained'),
+      by: attr('by'),
+    };
+    if (['skip', 'opt', 'loop', 'join', 'experts', 'expert'].includes(tag)) {
+      node.kids = readKids(el, el.localName);
+    } else {
+      node.text = squash(el.textContent);
+    }
+    return node;
+  }
+
+  /* ---- drawing ---- */
+
+  // shape: a string labels the arrow, undefined leaves it bare, null says "shape?".
+  function arrow(shape, o = {}) {
+    if (shape === undefined || shape === '') {
+      const style = o.minw ? ` style="min-width:${o.minw}px"` : '';
+      return `<span class="nn-t stub"${style}><span></span></span>`;
+    }
+    if (shape === null) return '<span class="nn-t noshape"><span>shape?</span></span>';
+    const cls = (o.minw ? ' wide' : '') + (o.pad ? ' pad' : '');
+    const style = o.minw ? ` style="min-width:${o.minw}px"` : '';
+    return `<span class="nn-t${cls}"${style}><span>${esc(shape)}</span></span>`;
+  }
+
+  function badge(node) {
+    if (node.gained === undefined) return '';
+    const by = node.by ? `measured by the idea ${node.by}` : 'measured';
+    return `<span class="nn-impact" title="${esc(by)}">${esc(node.gained)}</span>`;
+  }
+
+  const sideOf = (node) => (node && node.tag === 'join' ? node.kids.find((k) => k.tag === 'side') : undefined);
+
+  // Estimated width of a side stream's block in monospace text.
+  function sideWidth(join) {
+    const s = sideOf(join);
+    if (!s) return 0;
+    return Math.max(s.text.length * 7.6, (s.sub || '').length * 6.4) + 19;
+  }
+
+  // Minimum width of the arrow between two parts, so a side stream hanging over the
+  // join after it, and one over the join before it, do not touch.
+  function arrowOptions(cur, next) {
+    const pad = cur.gained !== undefined;
+    if (!sideOf(next)) return { pad };
+    const apart = sideOf(cur) ? (sideWidth(cur) + sideWidth(next)) / 2 - 24 : 0;
+    return { pad, minw: Math.round(Math.max(104, apart)) };
+  }
+
+  function side(node, cls = 'nn-side') {
+    const shape = node.out === undefined
+      ? '<span class="nn-tv noshape"><span>shape?</span></span>'
+      : `<span class="nn-tv"><span>${esc(node.out)}</span></span>`;
+    const sub = node.sub ? `<small>${esc(node.sub)}</small>` : '';
+    return `<span class="${cls}">${block(node, sub)}${shape}</span>`;
+  }
+
+  function block(node, sub) {
+    const q = node.kind === 'nokind' ? '<small class="nn-q">kind?</small>' : '';
+    return `<span class="nn-b ${node.kind}">${esc(node.text)}${q}${sub || ''}${badge(node)}</span>`;
+  }
+
+  // How many skips sit inside this node's parts.
+  function skipHeight(node) {
+    return node.kids.reduce((h, k) => Math.max(h, skipHeight(k) + (k.tag === 'skip' ? 1 : 0)), 0);
+  }
+  const skipPad = (node) => SKIP_PAD + SKIP_STEP * skipHeight(node);
+
+  // Draws one part as a unit and moves state.cur (the shape the next arrow carries)
+  // and state.bare (the part just drawn was a bar) forward.
+  function part(node, state) {
+    switch (node.tag) {
+      case 'in':
+        state.cur = node.shape === undefined ? null : node.shape;
+        state.bare = false;
+        return unit(`<span class="nn-b io">${esc(node.text)}</span>`);
+      case 'block': {
+        state.cur = node.out === undefined ? null : node.out;
+        state.bare = false;
+        return unit(block(node, node.sub ? `<small>${esc(node.sub)}</small>` : ''));
+      }
+      case 'bar':
+        state.bare = true;
+        return unit(`<span class="nn-bar">${esc(node.text)}${badge(node)}</span>`);
+      case 'join': {
+        const keepsShape = node.op === '+' || node.op === '×';
+        if (node.out !== undefined) state.cur = node.out;
+        else if (!keepsShape) state.cur = null;
+        state.bare = false;
+        const cap = node.label ? `<span class="nn-cap">${esc(node.label)}</span>` : '';
+        const sides = node.kids.filter((k) => k.tag === 'side').map((k) => side(k)).join('');
+        return unit(`<span class="nn-b join">${esc(node.op)}${cap}${sides}</span>`);
+      }
+      case 'skip':
+        return skip(node, state);
+      case 'loop':
+      case 'opt':
+        return frame(node, state);
+      case 'experts':
+        return experts(node, state);
+      default:
+        return unit(`<span class="nn-b nokind">?<small class="nn-q">${esc(node.text)}</small></span>`);
+    }
+  }
+
+  // The parts as units, each with the arrow after it except the last, so a row can
+  // break between two of them.
+  function chain(nodes, state) {
+    return nodes.map((node, i) => {
+      const u = part(node, state);
+      if (i < nodes.length - 1) {
+        u.after = arrow(state.bare ? undefined : state.cur, arrowOptions(node, nodes[i + 1]));
+      }
+      return u;
+    });
+  }
+
+  function skip(node, state) {
+    const input = state.cur;
+    const inner = { cur: state.cur, bare: false };
+    const body = chain(node.kids, inner).map(total).join('');
+    const last = !node.kids.length || inner.bare ? undefined : inner.cur;
+    state.cur = node.out !== undefined ? node.out : inner.cur === null || inner.cur === undefined ? input : inner.cur;
+    state.bare = false;
+    return unit(`<span class="nn-skip" style="--p:${skipPad(node)}px">${arrow(undefined)}${body}${node.kids.length ? arrow(last) : ''}<span class="nn-b join">+</span></span>`);
+  }
+
+  function frameHtml(f, inner, wrapped) {
+    const cls = `nn-frame${f.loop ? ' loop' : ''}${f.skipFirst ? ' skipfirst' : ''}${wrapped ? ' wrapped' : ''}`;
+    return `<span class="${cls}" style="--p:${f.pad}px"><span class="nn-tab">${esc(f.title)}</span>${inner}</span>`;
+  }
+
+  function frame(node, state) {
+    const inner = { cur: state.cur, bare: false };
+    const kids = chain(node.kids, inner);
+    const first = node.kids[0];
+    const skipFirst = !!first && first.tag === 'skip';
+    const f = {
+      loop: node.tag === 'loop',
+      skipFirst,
+      pad: skipFirst ? skipPad(first) : SKIP_PAD,
+      title: node.tag === 'loop'
+        ? `loop × ${node.times || '?'}${node.note ? ' · ' + node.note : ''}`
+        : `opt${node.name ? ' · ' + node.name : ''}`,
+      kids,
+    };
+    state.cur = node.out !== undefined ? node.out : inner.cur;
+    state.bare = false;
+    const opens = skipFirst ? '' : arrow(undefined);
+    return unit(frameHtml(f, opens + kids.map(total).join('') + arrow(undefined)), { frame: f });
+  }
+
+  // What each expert runs: the parts written once stand for every expert, an <nn-expert> for one.
+  function expertChains(node) {
+    const own = node.kids.filter((k) => k.tag === 'expert');
+    if (own.length) return own.map((k) => k.kids);
+    const shared = node.kids.filter((k) => k.tag !== 'side');
+    const n = Number(node.n);
+    return Array.from({ length: Number.isInteger(n) && n > 0 ? n : 1 }, () => shared);
+  }
+
+  // A mixture of experts: the input reaches every lane, each lane runs one expert, and a
+  // Σ sums what they give, weighted by the router that comes in from the side.
+  function experts(node, state) {
+    const chains = expertChains(node);
+    const count = node.n || String(chains.length);
+    const show = Math.max(3, Number(node.show) || EXPERTS_SHOWN);
+    const input = state.cur;
+    let last = { cur: input, bare: false };
+    const lane = (kids, i) => {
+      last = { cur: input, bare: false };
+      const body = chain(kids, last).map(total).join('');
+      return `<span class="nn-lane"><small class="nn-nr">${i + 1}</small>${arrow(undefined)}${body}<span class="nn-rest"></span></span>`;
+    };
+    const drawn = chains.length <= show
+      ? chains.map(lane)
+      : [lane(chains[0], 0), lane(chains[1], 1),
+        `<span class="nn-lane more"><span class="nn-more">⋯</span><small>${esc(count)} × experts</small></span>`,
+        lane(chains[chains.length - 1], chains.length - 1)];
+    const given = last.cur === null || last.cur === undefined || last.bare ? undefined : last.cur;
+    state.cur = node.out !== undefined ? node.out : last.cur;
+    state.bare = false;
+    const router = node.kids.find((k) => k.tag === 'side')
+      || { text: 'router', kind: 'nokind', sub: `a weight per expert`, kids: [] };
+    const cap = node.label || (node.top ? `top ${node.top} of ${count}` : `${count} experts`);
+    const sum = `<span class="nn-b join">Σ<span class="nn-cap">${esc(cap)}</span>${side(router, drawn.length < 3 ? 'nn-side' : 'nn-side nn-router')}</span>`;
+    return unit(`<span class="nn-experts"><span class="nn-lanes">${drawn.join('')}</span>${arrow(given, { minw: 104 })}${sum}</span>`);
+  }
+
+  const gainText = (n) => (n.gained !== undefined ? `${n.gained}${n.by ? ' ' + n.by : ''}` : '');
+
+  function gains(nodes) {
+    return nodes.flatMap((n) => [n.gained !== undefined ? n : null, ...gains(n.kids)]).filter(Boolean);
+  }
+
+  function describe(nodes) {
+    return nodes.map((n) => {
+      const shape = n.tag === 'in' ? n.shape : n.out;
+      const gain = n.gained !== undefined ? `, gained ${n.gained}${n.by ? ' by ' + n.by : ''}` : '';
+      const sub = n.sub ? `, ${n.sub}` : '';
+      let head;
+      let inner = '';
+      if (n.tag === 'join') {
+        head = `join ${n.op}${n.label ? ' (' + n.label + ')' : ''}`;
+        inner = n.kids.filter((k) => k.tag === 'side').map((s) => ` with side stream ${s.text}${s.sub ? ', ' + s.sub : ''}${s.out ? ' of shape ' + s.out : ''}${s.gained !== undefined ? ', gained ' + s.gained + (s.by ? ' by ' + s.by : '') : ''}`).join('');
+      } else if (n.tag === 'loop') {
+        head = `loop × ${n.times || '?'}${n.note ? ' (' + n.note + ')' : ''}`;
+        inner = ` (${describe(n.kids)})`;
+      } else if (n.tag === 'opt') {
+        head = `opt ${n.name || ''}`;
+        inner = ` (${describe(n.kids)})`;
+      } else if (n.tag === 'skip') {
+        head = 'skip';
+        inner = ` (${describe(n.kids)})`;
+      } else if (n.tag === 'experts') {
+        const router = n.kids.find((k) => k.tag === 'side');
+        head = `mixture of ${n.n || expertChains(n).length} experts side by side${n.top ? ', the top ' + n.top + ' kept' : ''}`;
+        inner = ` (each: ${describe(expertChains(n)[0])})${router ? ', summed with the weights of ' + router.text : ''}`;
+      } else {
+        head = n.text;
+      }
+      return head + (n.tag === 'join' ? '' : sub) + inner + (shape ? ` → ${shape}` : '') + gain;
+    }).join(', ');
+  }
+
+  /* ---- the element ---- */
+
+  class NnFlow extends HTMLElement {
+    connectedCallback() {
+      if (this._started) return;
+      this._started = true;
+      if (document.readyState === 'loading') {
+        document.addEventListener('DOMContentLoaded', () => this.build(), { once: true });
+      } else {
+        this.build();
+      }
+    }
+
+    build() {
+      this.source = dedent(this.innerHTML);
+      this.model = readKids(this, 'nn-flow');
+      const state = { cur: this.getAttribute('shape') || undefined, bare: false };
+      this.units = chain(this.model, state);
+      if (this.hasAttribute('fragment') && this.units.length) {
+        // Room for a side stream that hangs over the first join, wider than the join.
+        const room = sideOf(this.model[0]) ? { minw: Math.round(sideWidth(this.model[0]) / 2 - 24) } : {};
+        this.units[0].pre = arrow(this.getAttribute('shape') || undefined, room);
+        this.units[this.units.length - 1].after += arrow(undefined);
+      }
+      const measured = gains(this.model).map(gainText);
+      this.gainsLine = measured.length
+        ? `<p class="nn-gains">measured: ${measured.map(esc).join(' · ')}</p>`
+        : '';
+      this.setAttribute('role', 'img');
+      this.setAttribute('aria-label', describe(this.model));
+      this.layout();
+      this.setAttribute('data-ready', '');
+      if (document.fonts && document.fonts.ready) document.fonts.ready.then(() => this.layout());
+      let width = this.clientWidth;
+      new ResizeObserver(() => {
+        if (this.clientWidth !== width) {
+          width = this.clientWidth;
+          this.layout();
+        }
+      }).observe(this);
+    }
+
+    layout() {
+      if (!this.units.length) {
+        this.innerHTML = '';
+        return;
+      }
+      const available = this.clientWidth;
+      if (!available) {
+        if (!this.querySelector('.nn-row')) this.innerHTML = `<div class="nn-row">${this.units.map(total).join('')}</div>`;
+        return;
+      }
+      this.innerHTML = this.drawRows(this.units, available, false) + this.gainsLine;
+      this.fit();
+    }
+
+    // A row holding a part wider than the row (a skip that cannot be broken) is shrunk
+    // to fit, down to a floor; inner rows first, so the outer ones measure what is left.
+    fit() {
+      Array.from(this.querySelectorAll('.nn-row')).reverse().forEach((row) => {
+        const content = row.firstElementChild;
+        if (row.scrollWidth <= row.clientWidth + 1) return;
+        content.style.zoom = Math.max(MIN_ZOOM, row.clientWidth / content.scrollWidth);
+      });
+    }
+
+    // Widths of the units laid out in one unbroken row.
+    measure(units) {
+      const probe = document.createElement('div');
+      probe.className = 'nn-row nn-probe';
+      probe.innerHTML = units.map((u) => `<span class="nn-u">${total(u)}</span>`).join('');
+      this.appendChild(probe);
+      const cells = Array.from(probe.children);
+      const lefts = cells.map((c) => c.getBoundingClientRect().left);
+      const widths = cells.map((c, i) => (i + 1 < cells.length ? lefts[i + 1] - lefts[i] : c.getBoundingClientRect().width + 8));
+      probe.remove();
+      return widths;
+    }
+
+    // Fills rows greedily. A frame wider than a whole row gets a row of its own.
+    drawRows(units, available, inner) {
+      const widths = this.measure(units);
+      const rows = [];
+      let row = [];
+      let used = 0;
+      let carry = 0;
+      const flush = () => {
+        if (row.length) rows.push({ idx: row });
+        row = [];
+      };
+      units.forEach((u, i) => {
+        const w = widths[i];
+        if (u.frame && w > available) {
+          flush();
+          rows.push({ wrap: i });
+          carry = AFTER_WIDTH;
+          return;
+        }
+        const reserve = i < units.length - 1 ? BREAK_RESERVE : 0;
+        if (row.length && used + w + reserve > available) flush();
+        if (!row.length) {
+          used = rows.length ? CONTINUE_WIDTH + carry : 0;
+          carry = 0;
+        }
+        row.push(i);
+        used += w;
+      });
+      flush();
+
+      return rows.map((r, ri) => {
+        if (r.wrap !== undefined) return this.drawFrameRow(units, r.wrap, available, inner, ri === rows.length - 1);
+        const prev = ri > 0 ? rows[ri - 1] : null;
+        const open = ri > 0
+          ? `<span class="nn-b io">↳</span>${prev.wrap !== undefined ? units[prev.wrap].after || arrow(undefined) : arrow(undefined)}`
+          : '';
+        const close = ri < rows.length - 1 ? '<span class="nn-b io">↵</span>' : '';
+        return rowHtml(open + r.idx.map((i) => total(units[i])).join('') + close, inner, '');
+      }).join('');
+    }
+
+    drawFrameRow(units, index, available, inner, isLast) {
+      const u = units[index];
+      const f = u.frame;
+      const kids = f.kids.map((k) => ({ ...k }));
+      if (kids.length) {
+        if (!f.skipFirst) kids[0].pre = arrow(undefined) + kids[0].pre;
+        kids[kids.length - 1].after += arrow(undefined);
+      }
+      const around = (u.pre ? ARROW_WIDTH : 0) + (isLast && u.after ? ARROW_WIDTH : 0);
+      const body = `<span class="nn-inner">${this.drawRows(kids, available - FRAME_INSET - around, true)}</span>`;
+      return rowHtml(u.pre + frameHtml(f, body, true) + (isLast ? u.after : ''), inner, ' framerow');
+    }
+  }
+
+  function rowHtml(body, inner, extra) {
+    const tall = body.includes('class="nn-side"');
+    const pads = Array.from(body.matchAll(/--p:(\d+)px/g), (m) => Number(m[1]));
+    const base = tall ? (inner ? 82 : 104) : inner ? 28 : 34;
+    const top = Math.max(base, ...pads);
+    const cap = body.includes('nn-cap') ? ' cap' : '';
+    return `<div class="nn-row${cap}${extra}" style="padding-top:${top}px"><div class="nn-fit">${body}</div></div>`;
+  }
+
+  function dedent(html) {
+    const lines = html.replace(/^\n+|\s+$/g, '').split('\n');
+    const indent = Math.min(...lines.filter((l) => l.trim()).map((l) => l.match(/^ */)[0].length));
+    return lines.map((l) => l.slice(indent)).join('\n');
+  }
+
+  TAGS.forEach((t) => {
+    if (!customElements.get('nn-' + t)) customElements.define('nn-' + t, class extends HTMLElement {});
+  });
+  if (!customElements.get('nn-flow')) customElements.define('nn-flow', NnFlow);
+})();
+</script><h3 style='margin:1.2em 0 .4em'>The design of every study</h3><figure style='margin:0 0 20px'><div class='kit-drawing'><h4>paul-1-unfreeze-blocks-simple</h4><p class='kit-idea'>nutty-gaur-86  (how many encoder blocks to unfreeze (1, 2 or 3) at block lr 1e-5, trained until patience stops a run)</p><nn-flow><nn-in shape="B × 257 × 384">input</nn-in><nn-block kind="mix" out="B × 257 × 384" sub="LN · Linear 384→384 · Linear 384→384 · Linear 384→384 · Linear 384→384 · Dinov2LayerScale · LN · Linear 384→1536 · GELUActivation · Linear 1536→384 · Dinov2LayerScale">unfrozen</nn-block><nn-bar>LN</nn-bar><nn-block kind="plain" out="B × 384" sub="MeanAggregator">patches</nn-block><nn-join op="‖" out="B × 8"><nn-side out="B × 384" sub="">pool</nn-side></nn-join><nn-in>8 classes</nn-in></nn-flow><style>.kit-space{margin:.4em 0 .8em;font-size:13px}.kit-space h5{margin:0 0 .3em;font-size:13px}.kit-space .ax{display:grid;grid-template-columns:minmax(7em,max-content) minmax(0,1fr);gap:6px 10px;align-items:center;padding:4px 6px;border-radius:8px;margin-bottom:4px}.kit-space .ax.opt{border:1.5px dashed #d9822b}.kit-space .nm{font-weight:600}.kit-space .nm small{display:block;font-weight:400;opacity:.75}.kit-space .vals{display:flex;flex-wrap:wrap;gap:6px}.kit-space .v{position:relative;overflow:hidden;min-width:4.2em;padding:3px 8px 5px;border:1px solid rgba(127,127,127,.45);border-radius:6px;font-variant-numeric:tabular-nums;line-height:1.25}.kit-space .v b{display:block}.kit-space .v span{font-size:11px;opacity:.75}.kit-space .v i{position:absolute;left:0;bottom:0;height:3px;background:#d9822b}.kit-space .v.best{border:2px solid #d9822b}.kit-space .v.none{opacity:.45}.kit-space .sum{opacity:.8;margin:.2em 0 0}</style><div class='kit-space'><h5>The search space</h5><div class='ax'><div class='nm'>unfrozen</div><div class='vals'><div class='v'><b>1</b><span>not run yet</span></div><div class='v'><b>2</b><span>not run yet</span></div><div class='v'><b>3</b><span>not run yet</span></div></div></div><p class='sum'>3 combinations; not run yet.</p></div><p class='kit-note'><b>Searched</b> unfrozen: 1 or 2 or 3. <b>Fixed</b> encoder dinov2-small, start pretrained, n_labels 1000, lr 1e-3, lr_blocks 1e-5, schedule constant, weight_decay 1e-2, pool mean, attend false, depth 0, width 64, dropout 0, epochs 30. 1,779,080 parameters. Drawn at unfrozen=1 (not run yet). Dashed frame: what the search may leave out.</p></div><details><summary>as formulas</summary><svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 760 783' font-family='system-ui, -apple-system, Segoe UI, Roboto, sans-serif' role='img' aria-label='the design of paul-1-unfreeze-blocks-simple'><defs><marker id='m-paul-1-unfreeze-blocks-simple-math' viewBox='0 0 10 10' refX='9' refY='5' markerWidth='7' markerHeight='7' orient='auto-start-reverse'><path d='M0 0 L10 5 L0 10 z' fill='#52606d'/></marker></defs><rect width='760' height='767' rx='14' fill='#fbfaf7'/><text x='40' y='40' font-size='20' font-weight='700' fill='#1f2933'>paul-1-unfreeze-blocks-simple</text><text x='40' y='64' font-size='13' fill='#52606d'>as formulas: nutty-gaur-86  (how many encoder blocks to unfreeze (1, 2 or 3) at block lr 1e-5,</text><text x='40' y='80' font-size='13' fill='#52606d'>trained until patience stops a run)</text><rect x='60' y='90' width='400' height='44' rx='8' fill='#eef3f8' stroke='#3d5a80' stroke-width='1.5'/><text x='260' y='118' font-size='14' fill='#1f2933' text-anchor='middle' font-family='Cambria Math, STIX Two Math, Latin Modern Math, Times New Roman, serif'>x ∈ ℝ²⁵⁷ˣ³⁸⁴</text><line x1='260' y1='134' x2='260' y2='166' stroke='#52606d' stroke-width='1.5' marker-end='url(#m-paul-1-unfreeze-blocks-simple-math)'/><text x='272' y='155' font-size='12' fill='#52606d' text-anchor='start' font-family='Consolas, ui-monospace, monospace'>(B, 257, 384)</text><rect x='60' y='168' width='400' height='158' rx='8' fill='#ffffff' stroke='#3d5a80' stroke-width='1.5'/><text x='260' y='196' font-size='14' fill='#1f2933' text-anchor='middle' font-family='Cambria Math, STIX Two Math, Latin Modern Math, Times New Roman, serif'>h₁ = LN(x)</text><text x='260' y='215' font-size='14' fill='#1f2933' text-anchor='middle' font-family='Cambria Math, STIX Two Math, Latin Modern Math, Times New Roman, serif'>h₂ = W₂h₁ + b₂,  W₂ ∈ ℝ³⁸⁴ˣ³⁸⁴</text><text x='260' y='234' font-size='14' fill='#1f2933' text-anchor='middle' font-family='Cambria Math, STIX Two Math, Latin Modern Math, Times New Roman, serif'>h₃ = W₃h₂ + b₃,  W₃ ∈ ℝ³⁸⁴ˣ³⁸⁴</text><text x='260' y='253' font-size='14' fill='#1f2933' text-anchor='middle' font-family='Cambria Math, STIX Two Math, Latin Modern Math, Times New Roman, serif'>h₄ = W₄h₃ + b₄,  W₄ ∈ ℝ³⁸⁴ˣ³⁸⁴</text><text x='260' y='272' font-size='14' fill='#1f2933' text-anchor='middle' font-family='Cambria Math, STIX Two Math, Latin Modern Math, Times New Roman, serif'>h₅ = LN(Dinov2LayerScale(W₅h₄ + b₅)),  W₅ ∈ ℝ³⁸⁴ˣ³⁸⁴</text><text x='260' y='291' font-size='14' fill='#1f2933' text-anchor='middle' font-family='Cambria Math, STIX Two Math, Latin Modern Math, Times New Roman, serif'>h₆ = GELUActivation(W₆h₅ + b₆),  W₆ ∈ ℝ¹⁵³⁶ˣ³⁸⁴</text><text x='260' y='310' font-size='14' fill='#1f2933' text-anchor='middle' font-family='Cambria Math, STIX Two Math, Latin Modern Math, Times New Roman, serif'>y = Dinov2LayerScale(W₇h₆ + b₇),  W₇ ∈ ℝ³⁸⁴ˣ¹⁵³⁶</text><line x1='260' y1='326' x2='260' y2='358' stroke='#52606d' stroke-width='1.5' marker-end='url(#m-paul-1-unfreeze-blocks-simple-math)'/><text x='272' y='347' font-size='12' fill='#52606d' text-anchor='start' font-family='Consolas, ui-monospace, monospace'>(B, 257, 384)</text><rect x='60' y='360' width='400' height='63' rx='8' fill='#ffffff' stroke='#3d5a80' stroke-width='1.5'/><text x='260' y='388' font-size='14' fill='#1f2933' text-anchor='middle' font-family='Cambria Math, STIX Two Math, Latin Modern Math, Times New Roman, serif'>y = γ·x̂ + β</text><text x='260' y='407' font-size='14' fill='#1f2933' text-anchor='middle' font-family='Cambria Math, STIX Two Math, Latin Modern Math, Times New Roman, serif'>x̂ = (x − μ) / σ</text><line x1='260' y1='423' x2='260' y2='455' stroke='#52606d' stroke-width='1.5' marker-end='url(#m-paul-1-unfreeze-blocks-simple-math)'/><text x='272' y='444' font-size='12' fill='#52606d' text-anchor='start' font-family='Consolas, ui-monospace, monospace'>(B, 257, 384)</text><rect x='60' y='457' width='400' height='44' rx='8' fill='#ffffff' stroke='#3d5a80' stroke-width='1.5'/><text x='260' y='485' font-size='14' fill='#1f2933' text-anchor='middle' font-family='Cambria Math, STIX Two Math, Latin Modern Math, Times New Roman, serif'>y = MeanAggregator(x)</text><line x1='260' y1='501' x2='260' y2='533' stroke='#52606d' stroke-width='1.5' marker-end='url(#m-paul-1-unfreeze-blocks-simple-math)'/><text x='272' y='522' font-size='12' fill='#52606d' text-anchor='start' font-family='Consolas, ui-monospace, monospace'>(B, 384)</text><rect x='60' y='535' width='400' height='63' rx='8' fill='#ffffff' stroke='#3d5a80' stroke-width='1.5'/><text x='260' y='563' font-size='14' fill='#1f2933' text-anchor='middle' font-family='Cambria Math, STIX Two Math, Latin Modern Math, Times New Roman, serif'>y = x[:, S]  (a selection)</text><text x='260' y='582' font-size='14' fill='#1f2933' text-anchor='middle' font-family='Cambria Math, STIX Two Math, Latin Modern Math, Times New Roman, serif'>ℝ²⁵⁷ˣ³⁸⁴ → ℝ³⁸⁴</text><line x1='260' y1='598' x2='260' y2='630' stroke='#52606d' stroke-width='1.5' marker-end='url(#m-paul-1-unfreeze-blocks-simple-math)'/><text x='272' y='619' font-size='12' fill='#52606d' text-anchor='start' font-family='Consolas, ui-monospace, monospace'>(B, 384)</text><rect x='60' y='632' width='400' height='63' rx='8' fill='#ffffff' stroke='#3d5a80' stroke-width='1.5'/><text x='260' y='660' font-size='14' fill='#1f2933' text-anchor='middle' font-family='Cambria Math, STIX Two Math, Latin Modern Math, Times New Roman, serif'>y = Wx + b</text><text x='260' y='679' font-size='14' fill='#1f2933' text-anchor='middle' font-family='Cambria Math, STIX Two Math, Latin Modern Math, Times New Roman, serif'>W ∈ ℝ⁸ˣ³⁸⁴</text><line x1='260' y1='695' x2='260' y2='725' stroke='#52606d' stroke-width='1.5' marker-end='url(#m-paul-1-unfreeze-blocks-simple-math)'/><text x='272' y='715' font-size='12' fill='#52606d' text-anchor='start' font-family='Consolas, ui-monospace, monospace'>(B, 8)</text><text x='516' y='112' font-size='13' fill='#8a4b0f' text-anchor='start' font-weight='700'>Searched</text><text x='516' y='132' font-size='12' fill='#8a4b0f' text-anchor='start'>unfrozen: 1 or 2 or 3</text><text x='516' y='166' font-size='13' fill='#1f2933' text-anchor='start' font-weight='700'>Fixed</text><text x='516' y='184' font-size='11' fill='#1f2933' text-anchor='start'>encoder dinov2-small, start pretrained</text><text x='516' y='202' font-size='11' fill='#1f2933' text-anchor='start'>n_labels 1000, lr 1e-3</text><text x='516' y='220' font-size='11' fill='#1f2933' text-anchor='start'>lr_blocks 1e-5, schedule constant</text><text x='516' y='238' font-size='11' fill='#1f2933' text-anchor='start'>weight_decay 1e-2, pool mean</text><text x='516' y='256' font-size='11' fill='#1f2933' text-anchor='start'>attend false, depth 0</text><text x='516' y='274' font-size='11' fill='#1f2933' text-anchor='start'>width 64, dropout 0</text><text x='516' y='292' font-size='11' fill='#1f2933' text-anchor='start'>epochs 30</text><text x='40' y='751' font-size='11' fill='#52606d'>∗ₛ: convolution with stride s.  Φ: the normal CDF.  ⊙: elementwise.  x̂: x normalised; μ, σ: its mean and spread,</text><text x='40' y='767' font-size='11' fill='#52606d'>per channel over the batch (BN) or per vector (LN).  Weights W ∈ ℝ^(out × in × k × k); inside a frame, those of its first round.  Shapes are (batch, ...).</text></svg></details></figure></div>

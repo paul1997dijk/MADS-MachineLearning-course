@@ -16,34 +16,47 @@ study itself is `hpo.exercise.Exercise`, the same in every lesson; `harness.py` 
 lesson 5 gives it.
 """
 
+import random
 import sys
+from dataclasses import dataclass, field
 from pathlib import Path
 
 import datasets
 import designs  # ty: ignore[import-not-found]  (a script's own folder is on sys.path)
 import optuna
 from designs import DESIGN  # ty: ignore[import-not-found]
-from harness import DEVICE, EPOCHS, HARNESS, tail  # ty: ignore[import-not-found]
+from harness import DEVICE, Lesson5, tail  # ty: ignore[import-not-found]
 from huggingface_hub.utils import disable_progress_bars as hub_quiet
 from loguru import logger
-from torch import nn
+from notebooktester import param
+from torch import Tensor, nn
 
 from hpo.exercise import Data, Exercise, Questions
+from hpo.measure import Confusion, Fit, OnEpoch
 from hpo.record import Idea
-from hpo.search import Choice, Config, Float, Int, Space
+from hpo.search import Choice, Config, Space
 
 # What is your study called? Your first name, a dash, and what it studies, in lowercase
 # letters, digits and dashes: "sam-two-blocks-from-scratch".
-STUDY = "name-your-study"
+STUDY = "paul-1-unfreeze-blocks-simple"
 
 # What does your study investigate, in a few words of your own? `builds_on` names the
 # idea yours starts from: the exercise as handed out (below), or an idea of the class by
 # its name as `make dashboard LESSON=5` shows it: builds_on="blissful-bee-18".
-IDEA = Idea.of("say what your study investigates", builds_on=Idea.handed_out(5).name)
+IDEA = Idea.of(
+    "how many encoder blocks to unfreeze (1, 2 or 3) at block lr 1e-5, trained until "
+    "patience stops a run",
+    builds_on=Idea.handed_out(5).name,
+)
 
 # What do you expect to happen, and why? One line, written before you run. It is stored
 # with the study and never checked: it is there so the result can surprise you.
-EXPECTS = "say what you expect, and why"
+EXPECTS = (
+    "accuracy goes up as more encoder blocks learn, because DINOv2 learned on a "
+    "different dataset during pretraining, so retraining more blocks gives it depth "
+    "and learning for the CLEVR task; if 1 block passes 90% accuracy I move on with 1 "
+    "block"
+)
 
 # Which metric does the search maximise? "accuracy", or "macro_recall" when every count
 # should count as much. Every run logs both, and every metric per class.
@@ -83,28 +96,133 @@ OBJECTIVE = "accuracy"
 # - the pool: "cls", "mean" or "both", and attend over the patches;
 # - a head with hidden layers (depth, width, dropout) against more blocks unfrozen;
 # - "dinov2-base" against "dinov2-small" at the same budget.
+MAX_EPOCHS = param(30, test=2)  # the ceiling of a run, was a fixed 10
+PATIENCE = 5  # epochs without a better validation accuracy before a run stops
+
 SPACE = Space(
     {
         "dataset": "clevr-count",
         "encoder": "dinov2-small",
-        "unfrozen": Int(1, 3),
+        "unfrozen": Choice([1, 2, 3]),  # the question: how many blocks learn
         "start": "pretrained",
         "n_labels": 1000,
         "lr": 1e-3,
-        "lr_blocks": Float(1e-5, 3e-4, log=True),
-        "schedule": Choice(["constant", "warmup-cosine", "warmup-linear"]),
+        "lr_blocks": 1e-5,  # small: a pretrained block wants small steps
+        "schedule": "constant",  # a decay planned over MAX_EPOCHS breaks when patience stops early
         "weight_decay": 0.01,
         "pool": "mean",
         "attend": False,
         "depth": 0,
         "width": 64,
         "dropout": 0.0,
-        "epochs": EPOCHS,
+        "epochs": MAX_EPOCHS,  # a ceiling: patience ends a run once it stops improving
     }
 )
 
-# How many minutes do you give this study, on this machine?
-MINUTES = 30
+# How many minutes do you give this study, on this machine? The budget counts every
+# trial as a full MAX_EPOCHS: at 2 minutes per 10 epochs on Colab that is 6 minutes, so
+# 84 minutes hold 12 trials (3 settings x 4 runs) after the baseline and the winner.
+# Patience stops most runs earlier, so it should take about an hour.
+MINUTES = 84
+
+
+class Grid(optuna.samplers.BaseSampler):
+    """Every value of `grid` in turn, in a shuffled order, then all of them again, so
+    each setting gets as many trials as the minutes allow (as in lesson 4)."""
+
+    def __init__(self, grid: dict[str, list]) -> None:
+        self.names = list(grid)
+        self.combos = list(zip(*grid.values(), strict=True))
+        random.Random(0).shuffle(self.combos)
+        self.other = optuna.samplers.RandomSampler()
+
+    def infer_relative_search_space(self, study, trial):  # noqa: ANN001, ANN201
+        return {}
+
+    def sample_relative(self, study, trial, search_space):  # noqa: ANN001, ANN201
+        return {}
+
+    def sample_independent(self, study, trial, param_name, param_distribution):  # noqa: ANN001, ANN201
+        if param_name not in self.names:
+            return self.other.sample_independent(
+                study, trial, param_name, param_distribution
+            )
+        combo = self.combos[trial.number % len(self.combos)]
+        return combo[self.names.index(param_name)]
+
+
+GRID = {"unfrozen": [1, 2, 3]}
+
+
+@dataclass
+class Patience:
+    """Stops a run once its validation accuracy has not improved for `patience` epochs,
+    and keeps the parameters and the scores of its best epoch."""
+
+    model: nn.Module
+    patience: int
+    best: float = -1.0
+    epoch: int = 0  # the kept epoch, counted from 1
+    waited: int = 0
+    state: dict[str, Tensor] = field(default_factory=dict)
+    confusion: Confusion | None = None
+    fit: Fit = field(default_factory=Fit)
+
+    def see(self, epoch: int, fit: Fit) -> bool:
+        """Record the fit after `epoch` (counted from 0); True when the run should stop."""
+        accuracy = fit.scores().accuracy
+        self.fit = fit
+        if accuracy > self.best:
+            self.best, self.epoch, self.waited = accuracy, epoch + 1, 0
+            self.state = {
+                k: v.detach().clone() for k, v in self.model.state_dict().items()
+            }
+            self.confusion = fit.confusion
+        else:
+            self.waited += 1
+        return self.waited >= self.patience
+
+    def kept(self) -> Fit:
+        """The fit with the parameters and the confusion of the kept epoch."""
+        if self.state:
+            self.model.load_state_dict(self.state)
+        return self.fit.model_copy(update={"confusion": self.confusion})
+
+
+class Settled(Exception):
+    """Raised after an epoch to end a run whose validation accuracy stopped improving."""
+
+
+@dataclass
+class Patient(Lesson5):
+    """Lesson 5's harness, but a run trains until its validation accuracy has not
+    improved for PATIENCE epochs (at most MAX_EPOCHS), and keeps its best epoch."""
+
+    epochs: int = MAX_EPOCHS  # what the budget counts a trial as
+
+    def fit(
+        self,
+        model: nn.Module,
+        data: Data,
+        config: Config,
+        on_epoch: OnEpoch | None = None,
+    ) -> Fit:
+        patience = Patience(model, PATIENCE)
+
+        def watch(epoch: int, fit: Fit) -> None:
+            if on_epoch is not None:
+                on_epoch(epoch, fit)
+            if patience.see(epoch, fit):
+                raise Settled
+
+        try:
+            super().fit(model, data, config, watch)
+        except Settled:
+            pass
+        return patience.kept()
+
+
+HARNESS = Patient()
 
 logger.remove()
 logger.add(sys.stderr, level="WARNING")
@@ -131,10 +249,16 @@ def main() -> None:
     questions = Questions(
         study=STUDY, idea=IDEA, expects=EXPECTS, objective=OBJECTIVE, minutes=MINUTES
     )
-    # No pruner: every run takes the same number of steps, and a run with a schedule
-    # that decays late is behind in its first epochs without being worse at its last.
+    # No pruner: every run stops by itself once its validation accuracy settles
+    # (Patience); the grid gives each number of blocks the same number of trials.
     exercise = Exercise(
-        HARNESS, questions, SPACE, DESIGN, make_model, Path(designs.__file__).resolve()
+        HARNESS,
+        questions,
+        SPACE,
+        DESIGN,
+        make_model,
+        Path(designs.__file__).resolve(),
+        sampler=Grid(GRID),
     )
     exercise.run()
 
