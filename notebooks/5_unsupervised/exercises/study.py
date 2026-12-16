@@ -38,24 +38,24 @@ from hpo.search import Choice, Config, Space
 
 # What is your study called? Your first name, a dash, and what it studies, in lowercase
 # letters, digits and dashes: "sam-two-blocks-from-scratch".
-STUDY = "paul-1-unfreeze-blocks-simple"
+STUDY = "paul-2-one-block-lr-search"
 
 # What does your study investigate, in a few words of your own? `builds_on` names the
 # idea yours starts from: the exercise as handed out (below), or an idea of the class by
 # its name as `make dashboard LESSON=5` shows it: builds_on="blissful-bee-18".
 IDEA = Idea.of(
-    "how many encoder blocks to unfreeze (1, 2 or 3) at block lr 1e-5, trained until "
-    "patience stops a run",
-    builds_on=Idea.handed_out(5).name,
+    "the learning rate of 1 unfrozen block (1e-5, 3e-5, 1e-4): can a larger step let 1 "
+    "block catch up with 3",
+    builds_on="nutty-gaur-86",  # study 1: 1 block 0.709, 3 blocks 0.762 at lr 1e-5
 )
 
 # What do you expect to happen, and why? One line, written before you run. It is stored
 # with the study and never checked: it is there so the result can surprise you.
 EXPECTS = (
-    "accuracy goes up as more encoder blocks learn, because DINOv2 learned on a "
-    "different dataset during pretraining, so retraining more blocks gives it depth "
-    "and learning for the CLEVR task; if 1 block passes 90% accuracy I move on with 1 "
-    "block"
+    "block lr behaves like a bell curve: accuracy goes up as the block lr gets larger, "
+    "because a larger step lets the block adapt faster, until some point where it "
+    "starts hurting accuracy, because a too high learning rate steers the learning too "
+    "fast; I want to find the optimum lr to start building a scheduler"
 )
 
 # Which metric does the search maximise? "accuracy", or "macro_recall" when every count
@@ -103,11 +103,11 @@ SPACE = Space(
     {
         "dataset": "clevr-count",
         "encoder": "dinov2-small",
-        "unfrozen": Choice([1, 2, 3]),  # the question: how many blocks learn
+        "unfrozen": 1,  # study 1: 3 blocks cost 3x the FLOPs for about 5 points
         "start": "pretrained",
         "n_labels": 1000,
         "lr": 1e-3,
-        "lr_blocks": 1e-5,  # small: a pretrained block wants small steps
+        "lr_blocks": Choice([1e-5, 3e-5, 1e-4]),  # the question; 1e-5 repeats study 1
         "schedule": "constant",  # a decay planned over MAX_EPOCHS breaks when patience stops early
         "weight_decay": 0.01,
         "pool": "mean",
@@ -120,10 +120,10 @@ SPACE = Space(
 )
 
 # How many minutes do you give this study, on this machine? The budget counts every
-# trial as a full MAX_EPOCHS: at 2 minutes per 10 epochs on Colab that is 6 minutes, so
-# 84 minutes hold 12 trials (3 settings x 4 runs) after the baseline and the winner.
-# Patience stops most runs earlier, so it should take about an hour.
-MINUTES = 84
+# trial as a full MAX_EPOCHS: Colab measured 310 s for that, so 88 minutes hold 15
+# trials (3 settings x 5 runs) after the baseline and the winner. A 1-block trial took
+# 1-2 minutes in study 1, so it should take about 30-40 minutes.
+MINUTES = 88
 
 
 class Grid(optuna.samplers.BaseSampler):
@@ -151,7 +151,7 @@ class Grid(optuna.samplers.BaseSampler):
         return combo[self.names.index(param_name)]
 
 
-GRID = {"unfrozen": [1, 2, 3]}
+GRID = {"lr_blocks": [1e-5, 3e-5, 1e-4]}
 
 
 @dataclass
