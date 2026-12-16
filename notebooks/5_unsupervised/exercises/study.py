@@ -38,24 +38,23 @@ from hpo.search import Choice, Config, Space
 
 # What is your study called? Your first name, a dash, and what it studies, in lowercase
 # letters, digits and dashes: "sam-two-blocks-from-scratch".
-STUDY = "paul-2-one-block-lr-search"
+STUDY = "paul-3-one-block-more-labels"
 
 # What does your study investigate, in a few words of your own? `builds_on` names the
 # idea yours starts from: the exercise as handed out (below), or an idea of the class by
 # its name as `make dashboard LESSON=5` shows it: builds_on="blissful-bee-18".
 IDEA = Idea.of(
-    "the learning rate of 1 unfrozen block (1e-5, 3e-5, 1e-4): can a larger step let 1 "
-    "block catch up with 3",
-    builds_on="nutty-gaur-86",  # study 1: 1 block 0.709, 3 blocks 0.762 at lr 1e-5
+    "1 unfrozen block at block lr 1e-4 on 1,000, 2,000 or 4,000 labels: is the data the "
+    "limit",
+    builds_on="variegated-fossa-26",  # study 2: block lr 1e-4 the best at 1 block
 )
 
 # What do you expect to happen, and why? One line, written before you run. It is stored
 # with the study and never checked: it is there so the result can surprise you.
 EXPECTS = (
-    "block lr behaves like a bell curve: accuracy goes up as the block lr gets larger, "
-    "because a larger step lets the block adapt faster, until some point where it "
-    "starts hurting accuracy, because a too high learning rate steers the learning too "
-    "fast; I want to find the optimum lr to start building a scheduler"
+    "accuracy will increase with more labels, because the block has more data to learn "
+    "from; this will increase the number of epochs needed to finish training at the same "
+    "lr. If learning takes too long with more data I want to look at lr schedulers"
 )
 
 # Which metric does the search maximise? "accuracy", or "macro_recall" when every count
@@ -105,9 +104,9 @@ SPACE = Space(
         "encoder": "dinov2-small",
         "unfrozen": 1,  # study 1: 3 blocks cost 3x the FLOPs for about 5 points
         "start": "pretrained",
-        "n_labels": 1000,
+        "n_labels": Choice([1000, 2000, 4000]),  # the question; 1,000 repeats study 2
         "lr": 1e-3,
-        "lr_blocks": Choice([1e-5, 3e-5, 1e-4]),  # the question; 1e-5 repeats study 1
+        "lr_blocks": 1e-4,  # study 2: 1e-4 (0.753) and 3e-5 (0.746) the best
         "schedule": "constant",  # a decay planned over MAX_EPOCHS breaks when patience stops early
         "weight_decay": 0.01,
         "pool": "mean",
@@ -121,8 +120,8 @@ SPACE = Space(
 
 # How many minutes do you give this study, on this machine? The budget counts every
 # trial as a full MAX_EPOCHS: Colab measured 310 s for that, so 88 minutes hold 15
-# trials (3 settings x 5 runs) after the baseline and the winner. A 1-block trial took
-# 1-2 minutes in study 1, so it should take about 30-40 minutes.
+# trials (3 settings x 5 runs) after the baseline and the winner. With more labels the
+# runs overfit later and patience stops them later: expect about 40-60 minutes.
 MINUTES = 88
 
 
@@ -151,7 +150,7 @@ class Grid(optuna.samplers.BaseSampler):
         return combo[self.names.index(param_name)]
 
 
-GRID = {"lr_blocks": [1e-5, 3e-5, 1e-4]}
+GRID = {"n_labels": [1000, 2000, 4000]}
 
 
 @dataclass
