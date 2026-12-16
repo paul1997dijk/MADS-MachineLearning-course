@@ -51,10 +51,13 @@ import html
 import importlib
 import inspect
 import itertools
+import os
 import re
 import sys
 import textwrap
+from collections.abc import Callable
 from dataclasses import dataclass
+from functools import cache
 from pathlib import Path
 from types import ModuleType
 
@@ -63,7 +66,32 @@ import torch
 from vectormesh.design import axis_of
 
 ROOT = Path(__file__).resolve().parent.parent
-STORE = "sqlite:///artefacts/optuna/studies.db"
+STORE = "sqlite:///artefacts/optuna/studies.db"  # the laptop's own store
+# A store downloaded from Colab (COLAB.md): MADS_OPTUNA_ROOT names its folder. Its studies
+# are read beside the laptop's; a study in both is read from the laptop.
+COLAB_ROOT = os.environ.get("MADS_OPTUNA_ROOT", "").strip()
+STORES = [STORE] + (
+    [f"sqlite:///{Path(COLAB_ROOT).expanduser().as_posix()}/studies.db"]
+    if COLAB_ROOT
+    else []
+)
+
+
+@cache
+def all_summaries() -> dict[str, tuple[optuna.study.StudySummary, str]]:
+    """Every study of every store, by name, with the store it is read from."""
+    found: dict[str, tuple[optuna.study.StudySummary, str]] = {}
+    for url in STORES:
+        for summary in optuna.get_all_study_summaries(url):
+            found.setdefault(summary.study_name, (summary, url))
+    return found
+
+
+def storage_of(name: str) -> str:
+    """The store that holds the study `name`; KeyError when none does."""
+    return all_summaries()[name][1]
+
+
 TOP = 5
 
 INK, MUTED, LINE, BLUE, PALE = "#1f2933", "#52606d", "#9aa5b1", "#3d5a80", "#eef3f8"
@@ -162,13 +190,15 @@ def studies(lesson: int, study: ModuleType, leave_out: set[str]) -> list[Study]:
     study of `study.py` if it has not run yet."""
     prefix = f"lesson{lesson}-study-"
     found: list[Study] = []
-    for summary in optuna.get_all_study_summaries(STORE):
+    for summary, _ in all_summaries().values():
         name = summary.study_name
         short = name.removeprefix(prefix)
         if not name.startswith(prefix) or name.endswith("-runs") or short in leave_out:
             continue
         try:
-            runs = optuna.load_study(study_name=f"{name}-runs", storage=STORE)
+            runs = optuna.load_study(
+                study_name=f"{name}-runs", storage=storage_of(f"{name}-runs")
+            )
         except KeyError:
             continue
         lines = [
@@ -178,7 +208,7 @@ def studies(lesson: int, study: ModuleType, leave_out: set[str]) -> list[Study]:
         ]
         if not lines:
             continue
-        search = optuna.load_study(study_name=name, storage=STORE)
+        search = optuna.load_study(study_name=name, storage=storage_of(name))
         done = [t for t in search.trials if t.state == optuna.trial.TrialState.COMPLETE]
         best = dict(search.best_trial.params) if done else {}
         found.append(
@@ -632,8 +662,8 @@ def stage_ops(
     ]
     seen: list[tuple[tuple[int, ...] | None, list[torch.nn.Module]]] = []
 
-    def watch(stage):
-        def watched(*args, **kwargs):
+    def watch(stage: Callable[..., object]) -> Callable[..., object]:
+        def watched(*args: object, **kwargs: object) -> object:
             at = len(log)
             first = next((a for a in args if isinstance(a, torch.Tensor)), None)
             out = stage(*args, **kwargs)

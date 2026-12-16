@@ -31,14 +31,41 @@ import ast
 import base64
 import html
 import json
+import os
 import re
 import tomllib
 from datetime import datetime
+from functools import cache
 from pathlib import Path
 
 import optuna
 
-STORE = "sqlite:///artefacts/optuna/studies.db"
+STORE = "sqlite:///artefacts/optuna/studies.db"  # the laptop's own store
+# A store downloaded from Colab (COLAB.md): MADS_OPTUNA_ROOT names its folder. Its studies
+# are read beside the laptop's; a study in both is read from the laptop.
+COLAB_ROOT = os.environ.get("MADS_OPTUNA_ROOT", "").strip()
+STORES = [STORE] + (
+    [f"sqlite:///{Path(COLAB_ROOT).expanduser().as_posix()}/studies.db"]
+    if COLAB_ROOT
+    else []
+)
+
+
+@cache
+def all_summaries() -> dict[str, tuple[optuna.study.StudySummary, str]]:
+    """Every study of every store, by name, with the store it is read from."""
+    found: dict[str, tuple[optuna.study.StudySummary, str]] = {}
+    for url in STORES:
+        for summary in optuna.get_all_study_summaries(url):
+            found.setdefault(summary.study_name, (summary, url))
+    return found
+
+
+def storage_of(name: str) -> str:
+    """The store that holds the study `name`; KeyError when none does."""
+    return all_summaries()[name][1]
+
+
 PREFIX = "paul-"
 
 
@@ -74,7 +101,7 @@ def pending(folder: Path) -> dict | None:
 
 
 def trials_of(name: str) -> list[optuna.trial.FrozenTrial]:
-    study = optuna.load_study(study_name=name, storage=STORE)
+    study = optuna.load_study(study_name=name, storage=storage_of(name))
     return study.get_trials(states=[optuna.trial.TrialState.COMPLETE])
 
 
@@ -281,7 +308,7 @@ def scores(t: optuna.trial.FrozenTrial) -> dict:
 def studies(lesson: int, folder: Path) -> list[dict]:
     summaries = {
         s.study_name: s
-        for s in optuna.get_all_study_summaries(STORE)
+        for s, _ in all_summaries().values()
         if s.study_name.startswith(f"lesson{lesson}-study-{PREFIX}")
     }
     ran = sorted(

@@ -1,0 +1,23 @@
+# The why questions of my studies of this lesson, with their answers: the tab "Notes" of
+# my dashboard (scripts/dashboard_paul.py). One table per study name, a list of notes.
+# sure: "sure" (my runs show it), "fairly sure" (my runs support it), "plausible" (a
+# hypothesis, not tested on its own), "open" (no answer yet).
+# mine: my own explanation, in my words (from lesson 5 on, before the next design);
+# predicted: what I expected before the study ran.
+
+[["paul-1-unfreeze-blocks-simple".notes]]
+q = "Why does accuracy go up as more encoder blocks learn, and why is the step from 2 to 3 blocks smaller than from 1 to 2?"
+a = "Ran on Colab (T4), 14 trials. Mean accuracy by unfrozen blocks 1/2/3: 0.709 (sd 0.010, 5 runs) / 0.745 (sd 0.012, 4) / 0.762 (sd 0.031, 5). Steps: +3.6 and +1.7 points; the second step is within the spread of 3 blocks (one run of 0.813 pulls its mean up, without it 0.749). Baseline (linear probe, frozen, 4,000 labels, 10 epochs): 0.531. Winner (3 blocks) reran at 0.806. No setting passed 90%. Why: left open for your explanation."
+sure = "open"
+predicted = "Accuracy goes up as more encoder blocks learn, because DINOv2 learned on a different dataset during pretraining, so retraining more blocks gives it depth and learning for the CLEVR task; if 1 block passes 90% I move on with 1 block."
+
+[["paul-1-unfreeze-blocks-simple".notes]]
+q = "At the same learning rate (1e-5), why does 1 block need 13-26 epochs to reach its best, while 3 blocks get there in 5-7?"
+a = "Best epoch per run: 1 block 13/17/19/21/26 (patience stopped them at 18-30 epochs); 2 blocks 8/8/11/15; 3 blocks 5/6/6/7/15. So the 10-epoch cap only held back the 1-block runs (accuracy at epoch 10: 0.65-0.68 against a best of 0.69-0.72). Why: left open for your explanation."
+sure = "open"
+predicted = "A low learning rate for the blocks needs more epochs, so I removed the 10-epoch cap."
+
+[["paul-1-unfreeze-blocks-simple".notes]]
+q = "Why does the validation loss start rising at epoch 4-13 while the accuracy keeps going up for a few more epochs?"
+a = "In every run the train loss falls to 0.00-0.25 and the validation loss is lowest at epoch 11-13 (1 block), 6-8 (2 blocks) or 4-5 (3 blocks), then rises; patience on accuracy keeps the best epoch a few epochs later. Why: left open for your explanation."
+sure = "open"
