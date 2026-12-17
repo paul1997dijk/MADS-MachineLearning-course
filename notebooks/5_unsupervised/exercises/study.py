@@ -18,43 +18,52 @@ lesson 5 gives it.
 
 import random
 import sys
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
 import datasets
 import designs  # ty: ignore[import-not-found]  (a script's own folder is on sys.path)
 import optuna
+import torch
 from designs import DESIGN  # ty: ignore[import-not-found]
-from harness import DEVICE, Lesson5, tail  # ty: ignore[import-not-found]
+from harness import (  # ty: ignore[import-not-found]
+    CHOICES,
+    DEVICE,
+    Lesson5,
+    groups,
+    schedule,
+    tail,
+)
 from huggingface_hub.utils import disable_progress_bars as hub_quiet
 from loguru import logger
 from notebooktester import param
 from torch import Tensor, nn
+from torch.optim.lr_scheduler import LambdaLR, LRScheduler
 
 from hpo.exercise import Data, Exercise, Questions
-from hpo.measure import Confusion, Fit, OnEpoch
+from hpo.measure import Confusion, Fit, OnEpoch, Training
 from hpo.record import Idea
 from hpo.search import Choice, Config, Space
 
 # What is your study called? Your first name, a dash, and what it studies, in lowercase
 # letters, digits and dashes: "sam-two-blocks-from-scratch".
-STUDY = "paul-3-one-block-more-labels"
+STUDY = "paul-4-schedulers"
 
 # What does your study investigate, in a few words of your own? `builds_on` names the
 # idea yours starts from: the exercise as handed out (below), or an idea of the class by
 # its name as `make dashboard LESSON=5` shows it: builds_on="blissful-bee-18".
 IDEA = Idea.of(
-    "1 unfrozen block at block lr 1e-4 on 2,000 or 4,000 labels (1,000 is study 2): is "
-    "the data the limit",
-    builds_on="variegated-fossa-26",  # study 2: block lr 1e-4 the best at 1 block
+    "1 block, block lr 1e-4, 4,000 labels: constant, warmup-cosine, warmup-linear, step "
+    "decay or reduce-on-plateau",
+    builds_on="cheery-loris-28",  # study 3: 4,000 labels the best (0.894)
 )
 
 # What do you expect to happen, and why? One line, written before you run. It is stored
 # with the study and never checked: it is there so the result can surprise you.
 EXPECTS = (
-    "accuracy will increase with more labels, because the block has more data to learn "
-    "from; this will increase the number of epochs needed to finish training at the same "
-    "lr. If learning takes too long with more data I want to look at lr schedulers"
+    "the spikes in the validation loss go down once a schedule has lowered the lr, "
+    "because at a lower lr the steps are smaller"
 )
 
 # Which metric does the search maximise? "accuracy", or "macro_recall" when every count
@@ -97,6 +106,17 @@ OBJECTIVE = "accuracy"
 # - "dinov2-base" against "dinov2-small" at the same budget.
 MAX_EPOCHS = param(30, test=2)  # the ceiling of a run, was a fixed 10
 PATIENCE = 5  # epochs without a better validation accuracy before a run stops
+STOP_EARLY = True  # False: every run trains all MAX_EPOCHS and keeps its best epoch
+
+# The two schedules of my own, beside the harness's three. Both start at the full lr
+# (no warmup), like "constant", and move the lr of the head and the block by one factor.
+STEP_AT = 12  # "step": the lr x 0.1 from this epoch on (study 3: best epoch 11-22)
+PLATEAU_WAIT = 2  # "plateau": the lr x 0.1 after this many epochs without a better
+# validation accuracy; again after the next 2, and so on (below PATIENCE, so the lr
+# drops before a run is stopped)
+DROP = 0.1
+FLOOR = 0.01  # "plateau" drops at most twice: to 0.1 and 0.01 of the lr
+SCHEDULES = ["constant", "warmup-cosine", "warmup-linear", "step", "plateau"]
 
 SPACE = Space(
     {
@@ -104,10 +124,10 @@ SPACE = Space(
         "encoder": "dinov2-small",
         "unfrozen": 1,  # study 1: 3 blocks cost 3x the FLOPs for about 5 points
         "start": "pretrained",
-        "n_labels": Choice([2000, 4000]),  # the question; 1,000 ran in study 2 (0.753)
+        "n_labels": 4000,  # study 3: 0.894 against 0.850 at 2,000
         "lr": 1e-3,
         "lr_blocks": 1e-4,  # study 2: 1e-4 (0.753) and 3e-5 (0.746) the best
-        "schedule": "constant",  # a decay planned over MAX_EPOCHS breaks when patience stops early
+        "schedule": Choice(SCHEDULES),  # the question
         "weight_decay": 0.01,
         "pool": "mean",
         "attend": False,
@@ -118,15 +138,12 @@ SPACE = Space(
     }
 )
 
-# How many minutes do you give this study, on this machine? Colab gave no GPU, so it
-# runs on the laptop's CPU, and the budget counts with the laptop's own speed: the
-# median of this study's first 3 trials (about 1,440 s a trial, MEASURED_ON). Then 300
-# minutes hold 10 trials (2 settings x 5 runs) after the baseline and the winner; the
-# first 3 ran on 2026-12-16 13:19-14:23, the 7 left take about 2.5-3 hours.
-MINUTES = 300
-MEASURED_ON = (
-    "lesson5-study-paul-3-one-block-more-labels"  # None: the notebook's (Colab)
-)
+# How many minutes do you give this study, on this machine? On Colab's GPU a trial of
+# MAX_EPOCHS costs about 310 s (the notebook's own trials). 5 schedules x 5 runs = 25
+# trials, plus the baseline and the winner: 27 x 310 s = 140 minutes. Patience stops
+# most runs early, so it usually takes less.
+MINUTES = 140
+MEASURED_ON = None  # None: the notebook's own trials, measured on Colab's GPU
 
 
 class Grid(optuna.samplers.BaseSampler):
@@ -154,7 +171,7 @@ class Grid(optuna.samplers.BaseSampler):
         return combo[self.names.index(param_name)]
 
 
-GRID = {"n_labels": [2000, 4000]}
+GRID = {"schedule": SCHEDULES}
 
 
 @dataclass
@@ -197,11 +214,78 @@ class Settled(Exception):
 
 
 @dataclass
+class Plateau:
+    """The factor of "plateau": DROP times smaller after every PLATEAU_WAIT epochs in
+    which the validation accuracy did not improve."""
+
+    factor: float = 1.0
+    best: float = -1.0
+    waited: int = 0
+
+    def see(self, fit: Fit) -> None:
+        accuracy = fit.scores().accuracy
+        if accuracy > self.best:
+            self.best, self.waited = accuracy, 0
+            return
+        self.waited += 1
+        if self.waited >= PLATEAU_WAIT:
+            self.factor = max(FLOOR, self.factor * DROP)
+            self.waited = 0
+
+
+def scheduler(
+    kind: str, total: int, steps_per_epoch: int, plateau: Plateau
+) -> Callable[[torch.optim.Optimizer], LRScheduler]:
+    """The scheduler of `kind`: the harness's three, or "step" and "plateau"."""
+
+    def make(optimizer: torch.optim.Optimizer) -> LRScheduler:
+        if kind == "step":
+            at = STEP_AT * steps_per_epoch
+            return LambdaLR(optimizer, lambda step: DROP if step >= at else 1.0)
+        if kind == "plateau":
+            return LambdaLR(optimizer, lambda step: plateau.factor)
+        return schedule(optimizer, kind, total)
+
+    return make
+
+
+@dataclass
 class Patient(Lesson5):
     """Lesson 5's harness, but a run trains until its validation accuracy has not
-    improved for PATIENCE epochs (at most MAX_EPOCHS), and keeps its best epoch."""
+    improved for PATIENCE epochs (at most MAX_EPOCHS), and keeps its best epoch; and it
+    has two schedules more, "step" and "plateau"."""
 
     epochs: int = MAX_EPOCHS  # what the budget counts a trial as
+    choices: dict[str, list[str]] = field(
+        default_factory=lambda: {**CHOICES, "schedule": SCHEDULES}
+    )
+
+    def train(
+        self, model: nn.Module, data: Data, config: Config, on_epoch: OnEpoch
+    ) -> Fit:
+        """Lesson5.fit, with `scheduler` in place of the harness's schedule; "plateau"
+        reads the validation accuracy after every epoch."""
+        epochs = int(config.get("epochs", MAX_EPOCHS))
+        steps = len(data.train)
+        kind = str(config.get("schedule", "constant"))
+        plateau = Plateau()
+
+        def watch(epoch: int, fit: Fit) -> None:
+            plateau.see(fit)
+            on_epoch(epoch, fit)
+
+        training = Training(
+            lr=float(config.get("lr", 1e-3)),
+            epochs=epochs,
+            logdir=self.store.logdir(),
+            optimizer=torch.optim.AdamW,
+            device=DEVICE,
+            optimizer_kwargs={"weight_decay": float(config.get("weight_decay", 0.01))},
+            param_groups=lambda m: groups(m, config),
+            scheduler=scheduler(kind, epochs * steps, steps, plateau),
+            scheduler_interval="step",
+        )
+        return training.fit(model, data.train, data.test, data.classes, watch)
 
     def fit(
         self,
@@ -215,11 +299,11 @@ class Patient(Lesson5):
         def watch(epoch: int, fit: Fit) -> None:
             if on_epoch is not None:
                 on_epoch(epoch, fit)
-            if patience.see(epoch, fit):
+            if patience.see(epoch, fit) and STOP_EARLY:
                 raise Settled
 
         try:
-            super().fit(model, data, config, watch)
+            self.train(model, data, config, watch)
         except Settled:
             pass
         return patience.kept()
