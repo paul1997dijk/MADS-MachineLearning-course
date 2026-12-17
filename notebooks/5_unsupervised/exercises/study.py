@@ -49,21 +49,23 @@ from hpo.search import Choice, Config, Space
 
 # What is your study called? Your first name, a dash, and what it studies, in lowercase
 # letters, digits and dashes: "sam-two-blocks-from-scratch".
-STUDY = "paul-8-pool-depth"
+STUDY = "paul-9-patience-block-lr"
 
 # What does your study investigate, in a few words of your own? `builds_on` names the
 # idea yours starts from: the exercise as handed out (below), or an idea of the class by
 # its name as `make dashboard LESSON=5` shows it: builds_on="blissful-bee-18".
 IDEA = Idea.of(
-    "merge 4x4 (0.06 G): pool cls or both (cls + mean) x a head of depth 0, 1 or 3",
-    builds_on="nimble-magpie-55",  # study 7: mean, depth 1 0.875; attend lost 2.3 pt
+    "study 7's best (4x4, mean, depth 1) still underfits: patience 5 or 10 x block lr "
+    "1e-4 to 3e-3",
+    builds_on="nimble-magpie-55",  # study 7: mean, depth 1 0.875, train loss 0.22
 )
 
 # What do you expect to happen, and why? One line, written before you run. It is stored
 # with the study and never checked: it is there so the result can surprise you.
 EXPECTS = (
-    "cls does worse than mean, because the count is spread over the patches and CLS is "
-    "only one token; depth helps a little, as in study 7"
+    "accuracy goes up with block lr until a peak and then falls, because a too high lr "
+    "steers the learning too fast; patience 10 raises accuracy, because the runs train "
+    "longer and the models still underfit (train loss about 0.22)"
 )
 
 # Which metric does the search maximise? "accuracy", or "macro_recall" when every count
@@ -104,8 +106,9 @@ OBJECTIVE = "accuracy"
 # - the pool: "cls", "mean" or "both", and attend over the patches;
 # - a head with hidden layers (depth, width, dropout) against more blocks unfrozen;
 # - "dinov2-base" against "dinov2-small" at the same budget.
-MAX_EPOCHS = param(30, test=2)  # the ceiling of a run, was a fixed 10
-PATIENCE = 5  # epochs without a better validation accuracy before a run stops
+MAX_EPOCHS = param(60, test=2)  # the ceiling of a run; 30 until study 8
+PATIENCE = 5  # epochs without a better validation accuracy before a run stops; the
+# space may set it per run ("patience")
 STOP_EARLY = True  # False: every run trains all MAX_EPOCHS and keeps its best epoch
 
 # The two schedules of my own, beside the harness's three. Both start at the full lr
@@ -126,26 +129,28 @@ SPACE = Space(
         "start": "pretrained",
         "n_labels": 4000,  # study 3: 0.894 against 0.850 at 2,000
         "lr": 1e-3,
-        "lr_blocks": 1e-4,  # study 2: 1e-4 (0.753) and 3e-5 (0.746) the best
+        # the question: up to where it falls (study 2 never found it); x0.1 at epoch 12
+        "lr_blocks": Choice([1e-4, 3e-4, 1e-3, 3e-3]),
         "schedule": "step",  # study 4: step 0.903 (sd 0.009), rerun 0.912
         "weight_decay": 0.01,
-        "pool": Choice(["cls", "both"]),  # the question; mean ran in study 7
+        "pool": "mean",  # study 8: cls and both did not beat mean
         "attend": False,  # study 7: attend lost 2.3 points
-        "depth": Choice([0, 1, 3]),  # the question: hidden layers of width 64
+        "depth": 1,  # study 7: 0.875 against 0.868 at depth 0
         "width": 64,
         "dropout": 0.0,
         "merge": 4,  # study 5: 0.865 at 0.06 G, 17x cheaper than no merge
         "keep": 0,  # study 6: picking by norm did worse than averaging
+        "patience": Choice([5, 10]),  # the question: how long a run may go on
         "epochs": MAX_EPOCHS,  # a ceiling: patience ends a run once it stops improving
     }
 )
 
 # How many minutes do you give this study, on this machine? It runs on the laptop; the
-# budget counts with the notebook's 310 s a trial (Colab), more than a 4x4 run takes
-# here (an epoch about 5 s, at most 30 epochs: at most 2.5 minutes). 6 settings x 5
-# runs = 30 trials, plus the baseline and the winner: 32 x 310 s = 166 minutes; it
-# takes about an hour on the laptop.
-MINUTES = 166
+# budget counts with the notebook's 310 s a trial of 30 epochs (Colab), so 620 s at 60
+# epochs: far more than a 4x4 run takes here (an epoch about 5.5 s; with patience 10 a
+# run of 30-40 epochs is 3-4 minutes). 8 settings x 5 runs = 40 trials, plus the
+# baseline and the winner: 42 x 620 s = 434 minutes; it takes about 2-2.5 hours.
+MINUTES = 434
 MEASURED_ON = None  # None: the notebook's own trials, measured on Colab's GPU
 
 
@@ -187,7 +192,7 @@ class Grid(optuna.samplers.BaseSampler):
         return min(self.combos, key=lambda combo: count[combo])
 
 
-GRID = {"pool": ["cls", "both"], "depth": [0, 1, 3]}
+GRID = {"patience": [5, 10], "lr_blocks": [1e-4, 3e-4, 1e-3, 3e-3]}
 
 
 @dataclass
@@ -274,6 +279,7 @@ class Patient(Lesson5):
     has two schedules more, "step" and "plateau"."""
 
     epochs: int = MAX_EPOCHS  # what the budget counts a trial as
+    trainer: frozenset[str] = Lesson5.trainer | {"patience"}  # a setting of the harness
     choices: dict[str, list[str]] = field(
         default_factory=lambda: {**CHOICES, "schedule": SCHEDULES}
     )
@@ -312,7 +318,7 @@ class Patient(Lesson5):
         config: Config,
         on_epoch: OnEpoch | None = None,
     ) -> Fit:
-        patience = Patience(model, PATIENCE)
+        patience = Patience(model, int(config.get("patience", PATIENCE)))
 
         def watch(epoch: int, fit: Fit) -> None:
             if on_epoch is not None:
