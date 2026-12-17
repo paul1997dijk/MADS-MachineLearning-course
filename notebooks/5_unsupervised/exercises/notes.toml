@@ -89,3 +89,9 @@ a = "Ran on the laptop (CPU), 24 trials (the first session paired the axes, so t
 sure = "plausible"
 mine = "Attend learns to focus on part of the data. This focus is in turn what works against it later."
 predicted = "Accuracy goes up with attend and with depth 1, because attend learns which patches matter and depth adds non-linearity to the head."
+
+[["paul-8-pool-depth".notes]]
+q = "Why does the CLS token alone do worse than the mean of the patches, and why does only cls gain from depth 3?"
+a = "Ran on the laptop (CPU), 30 trials, 5 per setting, all at merge 4x4 (0.06 GFLOPs). Mean accuracy (sd) at depth 0 / 1 / 3: cls 0.844 (0.007) / 0.836 (0.023) / 0.857 (0.005); both 0.847 (0.036) / 0.868 (0.006) / 0.857 (0.009); mean (study 7) 0.868 / 0.875 / not run. Train loss at the best epoch 0.20-0.27: every head still underfits. Winner (both, depth 1) reran at only 0.813; baseline 0.544. Why: left open for your explanation."
+sure = "open"
+predicted = "cls does worse than mean, because the count is spread over the patches and CLS is only one token; depth helps a little, as in study 7."
