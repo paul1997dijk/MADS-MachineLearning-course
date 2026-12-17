@@ -48,22 +48,22 @@ from hpo.search import Choice, Config, Space
 
 # What is your study called? Your first name, a dash, and what it studies, in lowercase
 # letters, digits and dashes: "sam-two-blocks-from-scratch".
-STUDY = "paul-6-keep-busiest"
+STUDY = "paul-7-head-attend-depth"
 
 # What does your study investigate, in a few words of your own? `builds_on` names the
 # idea yours starts from: the exercise as handed out (below), or an idea of the class by
 # its name as `make dashboard LESSON=5` shows it: builds_on="blissful-bee-18".
 IDEA = Idea.of(
-    "study 4's winner (step) with only the k patch tokens of largest norm before the "
-    "block: k 8, 16 or 64",
-    builds_on="mischievous-serval-60",  # study 5: merge 2x2 0.874, 4x4 0.865
+    "merge 4x4 (0.06 G) with a head that attends over the 16 patches and/or has a hidden "
+    "layer (depth 1)",
+    builds_on="mischievous-serval-60",  # study 5: merge 4x4 0.865 with a plain head
 )
 
 # What do you expect to happen, and why? One line, written before you run. It is stored
 # with the study and never checked: it is there so the result can surprise you.
 EXPECTS = (
-    "accuracy goes up as k goes up, because more information about the image is "
-    "retained at higher numbers of k"
+    "accuracy goes up with attend and with depth 1, because attend learns which patches "
+    "matter and depth adds non-linearity to the head"
 )
 
 # Which metric does the search maximise? "accuracy", or "macro_recall" when every count
@@ -130,24 +130,22 @@ SPACE = Space(
         "schedule": "step",  # study 4: step 0.903 (sd 0.009), rerun 0.912
         "weight_decay": 0.01,
         "pool": "mean",
-        "attend": False,
-        "depth": 0,
+        "attend": Choice([False, True]),  # the question: a learned weight per patch
+        "depth": Choice([0, 1]),  # the question: a hidden layer of width 64
         "width": 64,
         "dropout": 0.0,
-        "merge": 1,  # study 5 averaged the tokens; this study picks them instead
-        "keep": Choice(
-            [8, 16, 64]
-        ),  # the question; 16 and 64 cost what 4x4 and 2x2 did
+        "merge": 4,  # study 5: 0.865 at 0.06 G, 17x cheaper than no merge
+        "keep": 0,  # study 6: picking by norm did worse than averaging
         "epochs": MAX_EPOCHS,  # a ceiling: patience ends a run once it stops improving
     }
 )
 
 # How many minutes do you give this study, on this machine? It runs on the laptop; the
-# budget counts with the notebook's 310 s a trial (Colab), more than a picked run takes
-# here (an epoch 4-14 s, at most 30 epochs: at most 7 minutes). 3 settings x 5 runs =
-# 15 trials, plus the baseline and the winner: 17 x 310 s = 88 minutes; it takes about
-# an hour on the laptop.
-MINUTES = 88
+# budget counts with the notebook's 310 s a trial (Colab), more than a 4x4 run takes
+# here (an epoch about 5 s, at most 30 epochs: at most 2.5 minutes). 4 settings x 5
+# runs = 20 trials, plus the baseline and the winner: 22 x 310 s = 114 minutes; it takes
+# about 45-60 minutes on the laptop.
+MINUTES = 115
 MEASURED_ON = None  # None: the notebook's own trials, measured on Colab's GPU
 
 
@@ -189,7 +187,7 @@ class Grid(optuna.samplers.BaseSampler):
         return min(self.combos, key=lambda combo: count[combo])
 
 
-GRID = {"keep": [8, 16, 64]}
+GRID = {"attend": [False, True], "depth": [0, 1]}
 
 
 @dataclass
