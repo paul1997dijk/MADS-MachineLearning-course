@@ -6,7 +6,10 @@ Run it from the root of the course repository, after a study has run or been dra
 
 The front tab holds the Pareto plot of every run (accuracy against FLOPs per image)
 and a heatmap of the best accuracy per study and per band of FLOPs; where the runs log
-macro F1 (lesson 4 on), a toggle switches both between validation accuracy and macro F1. Every study gets a
+macro F1 (lesson 4; lesson 5's objective is accuracy, so it leaves F1 out: NO_F1), a
+toggle switches both between validation accuracy and macro F1. The x-axis of the Pareto
+plot switches between FLOPs per image, parameters and, where the runs log their rows per
+epoch (lesson 5 on), the FLOPs of training. Every study gets a
 tab with its idea, its expectation, its five best runs and its design, switchable
 between the drawing in words (`model-<study>.html`, a diagram of the diagram kit of
 `pages/huiswerk/diagram-kit.html`) and as formulas
@@ -115,6 +118,23 @@ def curve(t: optuna.trial.FrozenTrial, key: str) -> list[float]:
     """A loss per epoch, rounded so the page stays small."""
     values = t.user_attrs.get(key)
     return [round(float(v), 4) for v in values] if isinstance(values, list) else []
+
+
+def train_flops(t: optuna.trial.FrozenTrial) -> float | None:
+    """What training a run cost: 3 x its FLOPs per image (a forward and a backward pass,
+    the backward about twice the forward) x the rows of an epoch x the epochs that ran
+    (the length of its curve, so a run patience stopped early costs less). None when the
+    run did not log its rows per epoch (the lessons before 5)."""
+    per = t.user_attrs.get("flops_per_image")
+    rows = t.user_attrs.get("rows_per_epoch")
+    epochs = len(curve(t, "train_loss"))
+    if not (isinstance(per, int | float) and isinstance(rows, int | float) and epochs):
+        return None
+    return 3.0 * per * rows * epochs
+
+
+# The lessons whose dashboard leaves macro F1 out: their objective is accuracy.
+NO_F1 = {5}
 
 
 def best_of(
@@ -346,6 +366,7 @@ def studies(lesson: int, folder: Path) -> list[dict]:
                     "n": t.number,
                     **scores(t),
                     "flops": t.user_attrs.get("flops_per_image"),
+                    "train": train_flops(t),
                     "params": t.user_attrs.get("n_params"),
                     "set": {k: t.params[k] for k in searched if k in t.params},
                     "cfg": config_of(t),
@@ -554,7 +575,7 @@ __KIT__
 const DATA = __DATA__;
 const $ = (s, el = document) => el.querySelector(s);
 const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
-const fmtK = f => f >= 1e6 ? (f/1e6).toFixed(2) + "M" : f >= 1e3 ? (f/1e3).toFixed(f < 1e4 ? 1 : 0) + "k" : String(f);
+const fmtK = f => f >= 1e12 ? +(f/1e12).toPrecision(3) + "T" : f >= 1e9 ? +(f/1e9).toPrecision(3) + "G" : f >= 1e6 ? (f/1e6).toFixed(2) + "M" : f >= 1e3 ? (f/1e3).toFixed(f < 1e4 ? 1 : 0) + "k" : String(f);
 const fmtInt = n => n == null ? "–" : n.toLocaleString("en-US");
 const settings = s => Object.entries(s || {}).map(([k, v]) => `${k} ${v}`).join(", ");
 const tip = $("#tip");
@@ -572,7 +593,9 @@ let costKey = "flops";
 const COST = {
   flops: {title: "FLOPs per image", axis: "FLOPs per image (log scale)"},
   params: {title: "parameters", axis: "parameters (log scale)"},
+  train: {title: "FLOPs of training", axis: "FLOPs of training: 3 × FLOPs per image × rows per epoch × epochs run (log scale)"},
 };
+const HAS_TRAIN = RUNS.some(r => r.train);
 // the score on the y-axis of the front page: validation accuracy, or macro F1 where the
 // runs logged it (lesson 4 on); macro F1 first there, since it is the objective
 const HAS_F1 = RUNS.some(r => r.f1 != null);
@@ -622,7 +645,8 @@ function renderFront() {
       <div class="controls" style="display:grid;grid-template-columns:max-content max-content;gap:8px 14px">
         <span>cost on the x-axis</span><span class="seg" id="costseg" style="margin:0">
         <button data-c="flops" aria-pressed="${costKey === "flops"}">FLOPs per image</button>
-        <button data-c="params" aria-pressed="${costKey === "params"}">parameters</button></span>
+        <button data-c="params" aria-pressed="${costKey === "params"}">parameters</button>${HAS_TRAIN ? `
+        <button data-c="train" aria-pressed="${costKey === "train"}">FLOPs of training</button>` : ""}</span>
         ${HAS_F1 ? `<span>score on the y-axis</span><span class="seg" id="yseg" style="margin:0">
         <button data-y="acc" aria-pressed="${yKey === "acc"}">validation accuracy</button>
         <button data-y="f1" aria-pressed="${yKey === "f1"}">macro F1</button></span>` : ""}</div>
@@ -670,7 +694,7 @@ function drawPareto() {
     g += `<line class="gridline" x1="${m.l}" x2="${W - m.r}" y1="${Y(a)}" y2="${Y(a)}"/>
           <text x="${m.l - 8}" y="${Y(a) + 4}" text-anchor="end">${a.toFixed(2)}</text>`;
   }
-  const ticks = [3, 4, 5, 6, 7].flatMap(e => [1, 2, 3, 5].map(f => f * 10 ** e));
+  const ticks = [3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15].flatMap(e => [1, 2, 3, 5].map(f => f * 10 ** e));
   for (const d of ticks) {
     if (Math.log10(d) < x0 || Math.log10(d) > x1) continue;
     g += `<line class="gridline" x1="${X(d)}" x2="${X(d)}" y1="${m.t}" y2="${H - m.b}"/>
@@ -701,7 +725,7 @@ function drawPareto() {
     const onFront = fr.includes(p) ? ` · <b>on the front up to ${esc(DATA.studies[focus].label)}</b>` : !p.ref && p.study > focus ? " · <span class=\"k\">a later study</span>" : "";
     showTip(ev, p.ref
       ? `<b>${esc(p.label)}</b>${onFront}<br>${YS[yKey].name} <b>${p[yKey].toFixed(3)}</b><br><span class="k">FLOPs</span> ${fmtInt(p.flops)} · <span class="k">params</span> ${fmtInt(p.params)}`
-      : `<b>${esc(p.label)}</b> · trial ${p.n}${onFront}<br><span class="k">${esc(p.name)}</span><br>${YS[yKey].name} <b>${p[yKey].toFixed(3)}</b><br><span class="k">FLOPs</span> ${fmtInt(p.flops)} · <span class="k">params</span> ${fmtInt(p.params)}${settings(p.set) ? `<br><span class="k">${esc(settings(p.set))}</span>` : ""}`);
+      : `<b>${esc(p.label)}</b> · trial ${p.n}${onFront}<br><span class="k">${esc(p.name)}</span><br>${YS[yKey].name} <b>${p[yKey].toFixed(3)}</b><br><span class="k">FLOPs</span> ${fmtInt(p.flops)} · <span class="k">params</span> ${fmtInt(p.params)}${p.train ? ` · <span class="k">training</span> ${fmtK(p.train)}` : ""}${settings(p.set) ? `<br><span class="k">${esc(settings(p.set))}</span>` : ""}`);
   });
   el.querySelector("svg").addEventListener("mouseleave", hideTip);
 }
@@ -1336,6 +1360,9 @@ def main() -> None:
         "notes": notes(folder),
         "tokens": token_usage(),
     }
+    if args.lesson in NO_F1:
+        for run in [r for s in data["studies"] for r in s["runs"]] + data["refs"]:
+            run["f1"] = None
     out = args.out or Path(f"artefacts/dashboard/lesson{args.lesson}.html")
     out.parent.mkdir(parents=True, exist_ok=True)
 
