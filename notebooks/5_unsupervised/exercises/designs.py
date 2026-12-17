@@ -84,6 +84,7 @@ class Config:
     width: int = 64  # of every hidden layer
     dropout: float = 0.0
     attend: bool = False
+    merge: int = 1  # 1: every patch token; 2 or 4: the mean of each 2x2 or 4x4 patches
 
 
 class Count(nn.Module):
@@ -117,6 +118,12 @@ class Count(nn.Module):
                 "norm": norm,
             }
         )
+        self.side = 16  # the patch tokens stand in a 16 x 16 grid behind the CLS token
+        if self.side % config.merge:
+            raise ValueError(
+                f"Count: merge must divide {self.side}, not {config.merge}"
+            )
+        self.n_merged = 1 + (self.side // config.merge) ** 2
         self.average = MeanAggregator()
         if config.attend and config.pool != "cls":
             self.attention = AttentionAggregator(self.dim)
@@ -134,6 +141,19 @@ class Count(nn.Module):
         else:
             self.d_hidden = self.d_pool
         self.classifier = Projection(self.d_hidden, n_classes)
+
+    @jaxtyped(typechecker=beartype)
+    def merge(
+        self, tokens: Float[Tensor, "batch tokens {self.dim}"]
+    ) -> Float[Tensor, "batch {self.n_merged} {self.dim}"]:
+        # each merge x merge square of patch tokens becomes their mean, so the blocks
+        # after it run on (16 / merge)^2 patch tokens: fewer FLOPs per image
+        k = self.config.merge
+        cls, grid = tokens[:, :1], tokens[:, 1:]
+        b = grid.shape[0]
+        grid = grid.transpose(1, 2).reshape(b, self.dim, self.side, self.side)
+        grid = nn.functional.avg_pool2d(grid, k).flatten(2).transpose(1, 2)
+        return torch.cat([cls, grid], dim=1)
 
     @jaxtyped(typechecker=beartype)
     def frozen(
@@ -195,6 +215,8 @@ class Count(nn.Module):
     def forward(
         self, tokens: Float[Tensor, "batch tokens {self.dim}"]
     ) -> Float[Tensor, "batch {self.n_classes}"]:
+        if self.config.merge > 1:
+            tokens = self.merge(tokens)
         if self.n_frozen:
             tokens = self.frozen(tokens)
         if self.n_trained:
