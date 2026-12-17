@@ -85,6 +85,9 @@ class Config:
     dropout: float = 0.0
     attend: bool = False
     merge: int = 1  # 1: every patch token; 2 or 4: the mean of each 2x2 or 4x4 patches
+    keep: int = (
+        0  # 0: every patch token; k: only the k patch tokens with the largest norm
+    )
 
 
 class Count(nn.Module):
@@ -124,6 +127,13 @@ class Count(nn.Module):
                 f"Count: merge must divide {self.side}, not {config.merge}"
             )
         self.n_merged = 1 + (self.side // config.merge) ** 2
+        if config.keep and config.merge > 1:
+            raise ValueError("Count: keep and merge both shrink the tokens; pick one")
+        if not 0 <= config.keep <= self.side**2:
+            raise ValueError(
+                f"Count: keep must be 0 to {self.side**2}, not {config.keep}"
+            )
+        self.n_kept = 1 + config.keep
         self.average = MeanAggregator()
         if config.attend and config.pool != "cls":
             self.attention = AttentionAggregator(self.dim)
@@ -154,6 +164,18 @@ class Count(nn.Module):
         grid = grid.transpose(1, 2).reshape(b, self.dim, self.side, self.side)
         grid = nn.functional.avg_pool2d(grid, k).flatten(2).transpose(1, 2)
         return torch.cat([cls, grid], dim=1)
+
+    @jaxtyped(typechecker=beartype)
+    def keep(
+        self, tokens: Float[Tensor, "batch tokens {self.dim}"]
+    ) -> Float[Tensor, "batch {self.n_kept} {self.dim}"]:
+        # only the k "busiest" patch tokens go on, the ones with the largest norm (a
+        # patch with an object in it tends to stand out from the grey background); they
+        # keep their order in the grid, and the CLS token always goes on
+        cls, grid = tokens[:, :1], tokens[:, 1:]
+        busiest = grid.norm(dim=-1).topk(self.config.keep, dim=1).indices.sort(1).values
+        kept = grid.gather(1, busiest.unsqueeze(-1).expand(-1, -1, self.dim))
+        return torch.cat([cls, kept], dim=1)
 
     @jaxtyped(typechecker=beartype)
     def frozen(
@@ -217,6 +239,8 @@ class Count(nn.Module):
     ) -> Float[Tensor, "batch {self.n_classes}"]:
         if self.config.merge > 1:
             tokens = self.merge(tokens)
+        if self.config.keep:
+            tokens = self.keep(tokens)
         if self.n_frozen:
             tokens = self.frozen(tokens)
         if self.n_trained:

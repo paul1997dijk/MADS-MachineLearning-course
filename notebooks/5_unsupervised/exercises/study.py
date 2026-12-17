@@ -48,22 +48,22 @@ from hpo.search import Choice, Config, Space
 
 # What is your study called? Your first name, a dash, and what it studies, in lowercase
 # letters, digits and dashes: "sam-two-blocks-from-scratch".
-STUDY = "paul-5-merge-patches"
+STUDY = "paul-6-keep-busiest"
 
 # What does your study investigate, in a few words of your own? `builds_on` names the
 # idea yours starts from: the exercise as handed out (below), or an idea of the class by
 # its name as `make dashboard LESSON=5` shows it: builds_on="blissful-bee-18".
 IDEA = Idea.of(
-    "study 4's winner (step) with the patch tokens merged 2x2 (0.24 G) or 4x4 (0.06 G) "
-    "before the block",
-    builds_on="playful-crocodile-25",  # study 4: step 0.903, rerun 0.912, at 1.01 G
+    "study 4's winner (step) with only the k patch tokens of largest norm before the "
+    "block: k 8, 16 or 64",
+    builds_on="mischievous-serval-60",  # study 5: merge 2x2 0.874, 4x4 0.865
 )
 
 # What do you expect to happen, and why? One line, written before you run. It is stored
 # with the study and never checked: it is there so the result can surprise you.
 EXPECTS = (
-    "accuracy drops as the patch tokens get fewer and coarser (more at 4x4 than at 2x2), "
-    "because less detail of the image is left for the block to learn from"
+    "accuracy goes up as k goes up, because more information about the image is "
+    "retained at higher numbers of k"
 )
 
 # Which metric does the search maximise? "accuracy", or "macro_recall" when every count
@@ -134,16 +134,20 @@ SPACE = Space(
         "depth": 0,
         "width": 64,
         "dropout": 0.0,
-        "merge": Choice([2, 4]),  # the question; 1 (no merge) is study 4's step runs
+        "merge": 1,  # study 5 averaged the tokens; this study picks them instead
+        "keep": Choice(
+            [8, 16, 64]
+        ),  # the question; 16 and 64 cost what 4x4 and 2x2 did
         "epochs": MAX_EPOCHS,  # a ceiling: patience ends a run once it stops improving
     }
 )
 
-# How many minutes do you give this study, on this machine? On Colab's GPU a trial of
-# MAX_EPOCHS costs about 310 s (the notebook's own trials). 2 settings x 5 runs = 10
-# trials, plus the baseline and the winner: 12 x 310 s = 62 minutes. Merged runs are
-# cheaper and patience stops most runs early, so it usually takes far less.
-MINUTES = 65
+# How many minutes do you give this study, on this machine? It runs on the laptop; the
+# budget counts with the notebook's 310 s a trial (Colab), more than a picked run takes
+# here (an epoch 4-14 s, at most 30 epochs: at most 7 minutes). 3 settings x 5 runs =
+# 15 trials, plus the baseline and the winner: 17 x 310 s = 88 minutes; it takes about
+# an hour on the laptop.
+MINUTES = 88
 MEASURED_ON = None  # None: the notebook's own trials, measured on Colab's GPU
 
 
@@ -185,7 +189,7 @@ class Grid(optuna.samplers.BaseSampler):
         return min(self.combos, key=lambda combo: count[combo])
 
 
-GRID = {"merge": [2, 4]}
+GRID = {"keep": [8, 16, 64]}
 
 
 @dataclass
