@@ -49,22 +49,21 @@ from hpo.search import Choice, Config, Space
 
 # What is your study called? Your first name, a dash, and what it studies, in lowercase
 # letters, digits and dashes: "sam-two-blocks-from-scratch".
-STUDY = "paul-7-head-attend-depth"
+STUDY = "paul-8-pool-depth"
 
 # What does your study investigate, in a few words of your own? `builds_on` names the
 # idea yours starts from: the exercise as handed out (below), or an idea of the class by
 # its name as `make dashboard LESSON=5` shows it: builds_on="blissful-bee-18".
 IDEA = Idea.of(
-    "merge 4x4 (0.06 G) with a head that attends over the 16 patches and/or has a hidden "
-    "layer (depth 1)",
-    builds_on="mischievous-serval-60",  # study 5: merge 4x4 0.865 with a plain head
+    "merge 4x4 (0.06 G): pool cls or both (cls + mean) x a head of depth 0, 1 or 3",
+    builds_on="nimble-magpie-55",  # study 7: mean, depth 1 0.875; attend lost 2.3 pt
 )
 
 # What do you expect to happen, and why? One line, written before you run. It is stored
 # with the study and never checked: it is there so the result can surprise you.
 EXPECTS = (
-    "accuracy goes up with attend and with depth 1, because attend learns which patches "
-    "matter and depth adds non-linearity to the head"
+    "cls does worse than mean, because the count is spread over the patches and CLS is "
+    "only one token; depth helps a little, as in study 7"
 )
 
 # Which metric does the search maximise? "accuracy", or "macro_recall" when every count
@@ -130,9 +129,9 @@ SPACE = Space(
         "lr_blocks": 1e-4,  # study 2: 1e-4 (0.753) and 3e-5 (0.746) the best
         "schedule": "step",  # study 4: step 0.903 (sd 0.009), rerun 0.912
         "weight_decay": 0.01,
-        "pool": "mean",
-        "attend": Choice([False, True]),  # the question: a learned weight per patch
-        "depth": Choice([0, 1]),  # the question: a hidden layer of width 64
+        "pool": Choice(["cls", "both"]),  # the question; mean ran in study 7
+        "attend": False,  # study 7: attend lost 2.3 points
+        "depth": Choice([0, 1, 3]),  # the question: hidden layers of width 64
         "width": 64,
         "dropout": 0.0,
         "merge": 4,  # study 5: 0.865 at 0.06 G, 17x cheaper than no merge
@@ -143,11 +142,10 @@ SPACE = Space(
 
 # How many minutes do you give this study, on this machine? It runs on the laptop; the
 # budget counts with the notebook's 310 s a trial (Colab), more than a 4x4 run takes
-# here (an epoch about 5 s, at most 30 epochs: at most 2.5 minutes). The first session
-# (2026-12-17) paired the axes instead of crossing them, so (False, 0) and (True, 1) ran
-# 7 times each; 24 trials give the other two heads 5 runs each. 24 trials plus the
-# baseline and the winner: 26 x 310 s = 135 minutes; the 10 left take about 25 minutes.
-MINUTES = 135
+# here (an epoch about 5 s, at most 30 epochs: at most 2.5 minutes). 6 settings x 5
+# runs = 30 trials, plus the baseline and the winner: 32 x 310 s = 166 minutes; it
+# takes about an hour on the laptop.
+MINUTES = 166
 MEASURED_ON = None  # None: the notebook's own trials, measured on Colab's GPU
 
 
@@ -189,7 +187,7 @@ class Grid(optuna.samplers.BaseSampler):
         return min(self.combos, key=lambda combo: count[combo])
 
 
-GRID = {"attend": [False, True], "depth": [0, 1]}
+GRID = {"pool": ["cls", "both"], "depth": [0, 1, 3]}
 
 
 @dataclass
