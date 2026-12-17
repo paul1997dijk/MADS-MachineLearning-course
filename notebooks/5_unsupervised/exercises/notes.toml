@@ -56,3 +56,14 @@ a = "An epoch is always 75 steps x 32 = 2,400 images, so the labels decide how o
 sure = "fairly sure"
 mine = "There is too much information for the block to learn and remember."
 predicted = "Accuracy will increase with more labels, because the block has more data to learn from; this will increase the number of epochs needed to finish training at the same lr. If learning takes too long with more data I want to look at lr schedulers."
+
+[["paul-4-schedulers".notes]]
+q = "Do the spikes in validation accuracy stop once a schedule has lowered the lr, and why?"
+a = "Ran on Colab's GPU, 25 trials (a stopped session left plateau at 4 runs and warmup-linear at 6). A spike counted as a drop of more than 3 points from one epoch to the next. After epoch 12 (where step lowers its lr): constant 8 drops in 45 epochs, warmup-cosine 5 in 49, warmup-linear 3 in 57, step 0 in 54, plateau 0 in 42. Before epoch 12 every schedule spikes, also step and plateau (up to 21 points). Why: left open for your explanation."
+sure = "open"
+predicted = "The spikes in the validation loss go down once a schedule has lowered the lr, because at a lower lr the steps are smaller."
+
+[["paul-4-schedulers".notes]]
+q = "Why does the schedule move the mean accuracy so little (0.889 to 0.903), while it changes the spikes so much?"
+a = "Mean accuracy (sd): constant 0.889 (0.017), warmup-cosine 0.894 (0.017), warmup-linear 0.898 (0.007), step 0.903 (0.009), plateau 0.903 (0.007, 4 runs). Winner (step) reran at 0.912; baseline 0.540. The spread between schedules is about one standard deviation. Constant and cosine have twice the spread of the others: two cosine runs were stopped by patience at epoch 13 and 15, while their lr was still about 0.8 of its top. Why: left open for your explanation."
+sure = "open"
