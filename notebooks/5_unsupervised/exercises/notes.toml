@@ -82,3 +82,9 @@ a = "Ran on the laptop (CPU), 15 trials, 5 per k. Mean accuracy (sd): keep 8 0.7
 sure = "plausible"
 mine = "With averaging you keep a portion of all the data, so if relevant data is spread over 256 tokens we get an average of all the relevant data. Busiest does not need to mean most relevant: Darcet et al. show that DINOv2 puts large norms in empty background tokens."
 predicted = "Accuracy goes up as k goes up, because more information about the image is retained at higher numbers of k."
+
+[["paul-7-head-attend-depth".notes]]
+q = "Why does attend lower accuracy by about 2.5 points on merge 4x4, while a hidden layer adds a little?"
+a = "Ran on the laptop (CPU), 24 trials (the first session paired the axes, so the plain head and attend+depth 1 have 7 runs, the other two 5). Mean accuracy (sd): attend False depth 0 0.868 (0.003) / False 1 0.875 (0.003) / True 0 0.845 (0.011) / True 1 0.852 (0.008). Attend costs 2.3 points at both depths; depth 1 adds 0.7 at both: the two do not interact. Winner (no attend, depth 1) reran at 0.876; baseline 0.539. All at 0.06 GFLOPs per image. Why attend hurts: left open for your explanation."
+sure = "open"
+predicted = "Accuracy goes up with attend and with depth 1, because attend learns which patches matter and depth adds non-linearity to the head."
