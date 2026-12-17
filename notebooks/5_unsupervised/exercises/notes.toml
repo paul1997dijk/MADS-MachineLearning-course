@@ -42,3 +42,10 @@ mine = "The limit is the amount of data that it sees."
 q = "Why does a larger block lr reach its best epoch sooner, and what does that mean for a scheduler?"
 a = "Best epoch per lr: 1e-5 13-28, 3e-5 9-14, 1e-4 4-10; the lowest validation loss falls from epoch 11-14 to 6-12 to 4-6. Training time per run drops with it: about 78 s, 54 s, 38 s. Every setting still overfits (train loss 0.02-0.2 at the best epoch, validation loss rising after). Why: left open for your explanation."
 sure = "open"
+
+[["paul-3-one-block-more-labels".notes]]
+q = "Why does the gap between the lowest validation loss and the best accuracy (9 epochs in study 1, 4 in study 2) disappear at 4,000 labels?"
+a = "An epoch is always 75 steps x 32 = 2,400 images, so the labels decide how often one image comes back: 2.4x per epoch at 1,000 labels, 1.2x at 2,000, 0.6x at 4,000 (about 48, 24 and 12 times by epoch 20). Seeing the same images dozens of times lets the model memorise them (train loss 0.002 by epoch 13 at 1,000 labels); memorising makes it confident, also when wrong on new images, and -log p punishes that, so validation loss rises while accuracy still creeps up: the gap. At 4,000 labels one block cannot store every image, so the cheapest way to lower the loss stays the general rule (count the objects), which works on validation images too: validation loss and accuracy peak at about the same epoch. A higher lr or more blocks only make memorising happen sooner; more distinct data stops it. Explainer: artefacts/explainers/the-gap.html. Explained to me on request."
+sure = "fairly sure"
+mine = "There is too much information for the block to learn and remember."
+predicted = "Accuracy will increase with more labels, because the block has more data to learn from; this will increase the number of epochs needed to finish training at the same lr. If learning takes too long with more data I want to look at lr schedulers."

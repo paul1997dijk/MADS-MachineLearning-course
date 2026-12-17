@@ -210,27 +210,45 @@ HOUSEHOLD_KWH_PER_DAY = 1727 / 366
 def laptop_usage() -> dict:
     """The hours my laptop spent training the trials of my studies, of every lesson (the
     search and its `-runs`), per day the trial started and per lesson, from the Optuna
-    store. Notebook runs and the time between trials are left out."""
+    store. Notebook runs and the time between trials are left out. In the Colab store
+    only the studies that ran on Windows count (its budget names the machine; a `-runs`
+    study goes by its search)."""
     days: dict[str, float] = {}
     lessons: dict[str, float] = {}
-    for summary in optuna.get_all_study_summaries(STORE):
-        name = summary.study_name
-        if f"-study-{PREFIX}" not in name:
-            continue
-        lesson = name.split("-")[0].removeprefix("lesson")
-        study = optuna.load_study(study_name=name, storage=STORE)
-        for t in study.get_trials(deepcopy=False):
-            if t.datetime_start is None or t.datetime_complete is None:
+    for storage in STORES:
+        summaries = optuna.get_all_study_summaries(storage)
+        machines = {
+            x.study_name: x.user_attrs.get("budget", {}).get("machine", "")
+            for x in summaries
+        }
+        for summary in summaries:
+            name = summary.study_name
+            if f"-study-{PREFIX}" not in name:
                 continue
-            hours = (t.datetime_complete - t.datetime_start).total_seconds() / 3600
-            day = t.datetime_start.strftime("%Y-%m-%d")
-            days[day] = days.get(day, 0.0) + hours
-            lessons[lesson] = lessons.get(lesson, 0.0) + hours
+            machine = machines.get(name.removesuffix("-runs"), "")
+            if storage != STORE and not machine.startswith("Windows"):
+                continue
+            add_laptop_hours(storage, name, days, lessons)
     return {
         "days": [{"day": d, "hours": h} for d, h in sorted(days.items())],
         "lessons": dict(sorted(lessons.items(), key=lambda kv: int(kv[0]))),
         "watts": LAPTOP_W,
     }
+
+
+def add_laptop_hours(
+    storage: str, name: str, days: dict[str, float], lessons: dict[str, float]
+) -> None:
+    """Add the training hours of the trials of one study to `days` and `lessons`."""
+    lesson = name.split("-")[0].removeprefix("lesson")
+    study = optuna.load_study(study_name=name, storage=storage)
+    for t in study.get_trials(deepcopy=False):
+        if t.datetime_start is None or t.datetime_complete is None:
+            continue
+        hours = (t.datetime_complete - t.datetime_start).total_seconds() / 3600
+        day = t.datetime_start.strftime("%Y-%m-%d")
+        days[day] = days.get(day, 0.0) + hours
+        lessons[lesson] = lessons.get(lesson, 0.0) + hours
 
 
 def token_usage() -> dict:
