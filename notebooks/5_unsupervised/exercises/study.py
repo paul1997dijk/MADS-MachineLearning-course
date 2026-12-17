@@ -49,23 +49,21 @@ from hpo.search import Choice, Config, Space
 
 # What is your study called? Your first name, a dash, and what it studies, in lowercase
 # letters, digits and dashes: "sam-two-blocks-from-scratch".
-STUDY = "paul-10-step-epoch"
+STUDY = "paul-11-dropout-merge"
 
 # What does your study investigate, in a few words of your own? `builds_on` names the
 # idea yours starts from: the exercise as handed out (below), or an idea of the class by
 # its name as `make dashboard LESSON=5` shows it: builds_on="blissful-bee-18".
 IDEA = Idea.of(
-    "study 9's best (block lr 1e-4) trains longer: step drop at epoch 12, 25 or 40, "
-    "patience 20",
-    builds_on="chortling-goshawk-00",  # study 9: block lr 1e-4, patience 10 0.878
+    "study 10 overfits: dropout 0, 0.2 or 0.5 in the head x merge 2x2 or 4x4",
+    builds_on="deep-lemming-36",  # study 10: 0.879-0.882, train loss 0.06-0.12
 )
 
 # What do you expect to happen, and why? One line, written before you run. It is stored
 # with the study and never checked: it is there so the result can surprise you.
 EXPECTS = (
-    "accuracy goes up with a later step, because more learning is done at full speed, "
-    "until a point where the full lr starts to overshoot: that is where the step should "
-    "come in; training longer than that reaches a point where learning has stopped"
+    "accuracy goes up with dropout, because the current design overfits and dropout "
+    "fights the overfitting"
 )
 
 # Which metric does the search maximise? "accuracy", or "macro_recall" when every count
@@ -106,7 +104,9 @@ OBJECTIVE = "accuracy"
 # - the pool: "cls", "mean" or "both", and attend over the patches;
 # - a head with hidden layers (depth, width, dropout) against more blocks unfrozen;
 # - "dinov2-base" against "dinov2-small" at the same budget.
-MAX_EPOCHS = param(100, test=2)  # the ceiling of a run; 30 until study 8, 60 in study 9
+MAX_EPOCHS = param(
+    60, test=2
+)  # the ceiling of a run; 30 until study 8, 100 in study 10
 PATIENCE = 5  # epochs without a better validation accuracy before a run stops; the
 # space may set it per run ("patience")
 STOP_EARLY = True  # False: every run trains all MAX_EPOCHS and keeps its best epoch
@@ -138,21 +138,26 @@ SPACE = Space(
         "attend": False,  # study 7: attend lost 2.3 points
         "depth": 1,  # study 7: 0.875 against 0.868 at depth 0
         "width": 64,
-        "dropout": 0.0,
-        "merge": 4,  # study 5: 0.865 at 0.06 G, 17x cheaper than no merge
+        "dropout": Choice(
+            [0.0, 0.2, 0.5]
+        ),  # the question: does it stop the overfitting
+        "merge": Choice(
+            [2, 4]
+        ),  # study 5: 2x2 0.874, 4x4 0.865 (0.24 G against 0.06 G)
         "keep": 0,  # study 6: picking by norm did worse than averaging
-        "patience": 20,  # study 9: patience 10 beat 5 at the low block lrs
-        "step_at": Choice([12, 25, 40]),  # the question: when the lr drops x0.1
+        "patience": 10,  # study 10: patience 20 added nothing (0.879 against 0.878)
+        "step_at": 12,  # study 10: 12, 25 and 40 within 0.003 of each other
         "epochs": MAX_EPOCHS,  # a ceiling: patience ends a run once it stops improving
     }
 )
 
 # How many minutes do you give this study, on this machine? It runs on the laptop; the
-# budget counts with the notebook's 310 s a trial of 30 epochs (Colab), so 1,032 s at 100
-# epochs: far more than a 4x4 run takes here (an epoch about 5 s; with patience 20 a run
-# of 50-70 epochs is 5-6 minutes). 3 settings x 5 runs = 15 trials, plus the baseline and
-# the winner: 17 x 1,032 s = 293 minutes; it takes about 1.5-2 hours.
-MINUTES = 293
+# budget counts with the notebook's 310 s a trial of 30 epochs (Colab), so 619 s at 60
+# epochs: more than a run takes here (an epoch about 13.5 s at 2x2 and 5 s at 4x4; with
+# patience 10 a run of about 40 epochs is 9 or 3.5 minutes). 6 settings x 5 runs = 30
+# trials, plus the baseline and the winner: 32 x 619 s = 331 minutes; it takes about
+# 3-3.5 hours.
+MINUTES = 331
 MEASURED_ON = None  # None: the notebook's own trials, measured on Colab's GPU
 
 
@@ -194,7 +199,7 @@ class Grid(optuna.samplers.BaseSampler):
         return min(self.combos, key=lambda combo: count[combo])
 
 
-GRID = {"step_at": [12, 25, 40]}
+GRID = {"merge": [2, 4], "dropout": [0.0, 0.2, 0.5]}
 
 
 @dataclass
