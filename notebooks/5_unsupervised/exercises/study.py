@@ -20,6 +20,7 @@ import random
 import sys
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from itertools import product
 from pathlib import Path
 
 import datasets
@@ -142,21 +143,22 @@ SPACE = Space(
 
 # How many minutes do you give this study, on this machine? It runs on the laptop; the
 # budget counts with the notebook's 310 s a trial (Colab), more than a 4x4 run takes
-# here (an epoch about 5 s, at most 30 epochs: at most 2.5 minutes). 4 settings x 5
-# runs = 20 trials, plus the baseline and the winner: 22 x 310 s = 114 minutes; it takes
-# about 45-60 minutes on the laptop.
-MINUTES = 115
+# here (an epoch about 5 s, at most 30 epochs: at most 2.5 minutes). The first session
+# (2026-12-17) paired the axes instead of crossing them, so (False, 0) and (True, 1) ran
+# 7 times each; 24 trials give the other two heads 5 runs each. 24 trials plus the
+# baseline and the winner: 26 x 310 s = 135 minutes; the 10 left take about 25 minutes.
+MINUTES = 135
 MEASURED_ON = None  # None: the notebook's own trials, measured on Colab's GPU
 
 
 class Grid(optuna.samplers.BaseSampler):
-    """Every value of `grid` in turn, in a shuffled order, then all of them again, so
+    """Every combination of the values of `grid` in turn, in a shuffled order, then all of them again, so
     each setting gets as many trials as the minutes allow (as in lesson 4). The next
     trial goes to the setting with the fewest finished trials."""
 
     def __init__(self, grid: dict[str, list]) -> None:
         self.names = list(grid)
-        self.combos = list(zip(*grid.values(), strict=True))
+        self.combos = list(product(*grid.values()))  # every value of each axis crossed
         random.Random(0).shuffle(self.combos)
         self.other = optuna.samplers.RandomSampler()
 
