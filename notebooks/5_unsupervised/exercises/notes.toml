@@ -75,3 +75,9 @@ a = "Ran on the laptop (CPU), 10 trials, 5 per setting. Mean accuracy: merge 1 (
 sure = "fairly sure"
 mine = "The amount of data that is given is not the amount of data needed to count the objects: a lower resolution representation of the picture retains enough data to differentiate between objects."
 predicted = "Accuracy drops as the patch tokens get fewer and coarser (more at 4x4 than at 2x2), because less detail of the image is left for the block to learn from."
+
+[["paul-6-keep-busiest".notes]]
+q = "Why does keeping the k patch tokens of largest norm do 10-13 points worse than averaging at the same FLOPs, and why does accuracy not go up with k?"
+a = "Ran on the laptop (CPU), 15 trials, 5 per k. Mean accuracy (sd): keep 8 0.761 (0.003) / keep 16 0.735 (0.009) / keep 64 0.755 (0.015); GFLOPs per image 0.03 / 0.06 / 0.24. At the same cost study 5's averaging gave 0.865 (4x4, = keep 16) and 0.874 (2x2, = keep 64). Winner (keep 64) reran at only 0.689, stopped by patience at epoch 12 before the step drop; baseline 0.517. Why: left open for your explanation."
+sure = "open"
+predicted = "Accuracy goes up as k goes up, because more information about the image is retained at higher numbers of k."
