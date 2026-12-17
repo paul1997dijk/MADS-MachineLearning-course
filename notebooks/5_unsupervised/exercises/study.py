@@ -148,7 +148,8 @@ MEASURED_ON = None  # None: the notebook's own trials, measured on Colab's GPU
 
 class Grid(optuna.samplers.BaseSampler):
     """Every value of `grid` in turn, in a shuffled order, then all of them again, so
-    each setting gets as many trials as the minutes allow (as in lesson 4)."""
+    each setting gets as many trials as the minutes allow (as in lesson 4). The next
+    trial goes to the setting with the fewest finished trials."""
 
     def __init__(self, grid: dict[str, list]) -> None:
         self.names = list(grid)
@@ -167,8 +168,20 @@ class Grid(optuna.samplers.BaseSampler):
             return self.other.sample_independent(
                 study, trial, param_name, param_distribution
             )
-        combo = self.combos[trial.number % len(self.combos)]
-        return combo[self.names.index(param_name)]
+        return self.fewest(study)[self.names.index(param_name)]
+
+    def fewest(self, study: optuna.Study) -> tuple:
+        """The setting with the fewest finished trials, the first in the shuffled order
+        on a tie: a trial that broke off (a Colab session that stopped) leaves no gap."""
+        done = study.get_trials(
+            deepcopy=False, states=(optuna.trial.TrialState.COMPLETE,)
+        )
+        count = {combo: 0 for combo in self.combos}
+        for t in done:
+            combo = tuple(t.params.get(name) for name in self.names)
+            if combo in count:
+                count[combo] += 1
+        return min(self.combos, key=lambda combo: count[combo])
 
 
 GRID = {"schedule": SCHEDULES}
