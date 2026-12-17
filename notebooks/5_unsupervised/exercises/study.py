@@ -49,23 +49,23 @@ from hpo.search import Choice, Config, Space
 
 # What is your study called? Your first name, a dash, and what it studies, in lowercase
 # letters, digits and dashes: "sam-two-blocks-from-scratch".
-STUDY = "paul-9-patience-block-lr"
+STUDY = "paul-10-step-epoch"
 
 # What does your study investigate, in a few words of your own? `builds_on` names the
 # idea yours starts from: the exercise as handed out (below), or an idea of the class by
 # its name as `make dashboard LESSON=5` shows it: builds_on="blissful-bee-18".
 IDEA = Idea.of(
-    "study 7's best (4x4, mean, depth 1) still underfits: patience 5 or 10 x block lr "
-    "1e-4 to 3e-3",
-    builds_on="nimble-magpie-55",  # study 7: mean, depth 1 0.875, train loss 0.22
+    "study 9's best (block lr 1e-4) trains longer: step drop at epoch 12, 25 or 40, "
+    "patience 20",
+    builds_on="chortling-goshawk-00",  # study 9: block lr 1e-4, patience 10 0.878
 )
 
 # What do you expect to happen, and why? One line, written before you run. It is stored
 # with the study and never checked: it is there so the result can surprise you.
 EXPECTS = (
-    "accuracy goes up with block lr until a peak and then falls, because a too high lr "
-    "steers the learning too fast; patience 10 raises accuracy, because the runs train "
-    "longer and the models still underfit (train loss about 0.22)"
+    "accuracy goes up with a later step, because more learning is done at full speed, "
+    "until a point where the full lr starts to overshoot: that is where the step should "
+    "come in; training longer than that reaches a point where learning has stopped"
 )
 
 # Which metric does the search maximise? "accuracy", or "macro_recall" when every count
@@ -106,14 +106,15 @@ OBJECTIVE = "accuracy"
 # - the pool: "cls", "mean" or "both", and attend over the patches;
 # - a head with hidden layers (depth, width, dropout) against more blocks unfrozen;
 # - "dinov2-base" against "dinov2-small" at the same budget.
-MAX_EPOCHS = param(60, test=2)  # the ceiling of a run; 30 until study 8
+MAX_EPOCHS = param(100, test=2)  # the ceiling of a run; 30 until study 8, 60 in study 9
 PATIENCE = 5  # epochs without a better validation accuracy before a run stops; the
 # space may set it per run ("patience")
 STOP_EARLY = True  # False: every run trains all MAX_EPOCHS and keeps its best epoch
 
 # The two schedules of my own, beside the harness's three. Both start at the full lr
 # (no warmup), like "constant", and move the lr of the head and the block by one factor.
-STEP_AT = 12  # "step": the lr x 0.1 from this epoch on (study 3: best epoch 11-22)
+STEP_AT = 12  # "step": the lr x 0.1 from this epoch on (study 3: best epoch 11-22);
+# the space may set it per run ("step_at")
 PLATEAU_WAIT = 2  # "plateau": the lr x 0.1 after this many epochs without a better
 # validation accuracy; again after the next 2, and so on (below PATIENCE, so the lr
 # drops before a run is stopped)
@@ -130,7 +131,7 @@ SPACE = Space(
         "n_labels": 4000,  # study 3: 0.894 against 0.850 at 2,000
         "lr": 1e-3,
         # the question: up to where it falls (study 2 never found it); x0.1 at epoch 12
-        "lr_blocks": Choice([1e-4, 3e-4, 1e-3, 3e-3]),
+        "lr_blocks": 1e-4,  # study 9: 0.877 at patience 10, the best; higher overshoots
         "schedule": "step",  # study 4: step 0.903 (sd 0.009), rerun 0.912
         "weight_decay": 0.01,
         "pool": "mean",  # study 8: cls and both did not beat mean
@@ -140,17 +141,18 @@ SPACE = Space(
         "dropout": 0.0,
         "merge": 4,  # study 5: 0.865 at 0.06 G, 17x cheaper than no merge
         "keep": 0,  # study 6: picking by norm did worse than averaging
-        "patience": Choice([5, 10]),  # the question: how long a run may go on
+        "patience": 20,  # study 9: patience 10 beat 5 at the low block lrs
+        "step_at": Choice([12, 25, 40]),  # the question: when the lr drops x0.1
         "epochs": MAX_EPOCHS,  # a ceiling: patience ends a run once it stops improving
     }
 )
 
 # How many minutes do you give this study, on this machine? It runs on the laptop; the
-# budget counts with the notebook's 310 s a trial of 30 epochs (Colab), so 620 s at 60
-# epochs: far more than a 4x4 run takes here (an epoch about 5.5 s; with patience 10 a
-# run of 30-40 epochs is 3-4 minutes). 8 settings x 5 runs = 40 trials, plus the
-# baseline and the winner: 42 x 620 s = 434 minutes; it takes about 2-2.5 hours.
-MINUTES = 434
+# budget counts with the notebook's 310 s a trial of 30 epochs (Colab), so 1,032 s at 100
+# epochs: far more than a 4x4 run takes here (an epoch about 5 s; with patience 20 a run
+# of 50-70 epochs is 5-6 minutes). 3 settings x 5 runs = 15 trials, plus the baseline and
+# the winner: 17 x 1,032 s = 293 minutes; it takes about 1.5-2 hours.
+MINUTES = 293
 MEASURED_ON = None  # None: the notebook's own trials, measured on Colab's GPU
 
 
@@ -192,7 +194,7 @@ class Grid(optuna.samplers.BaseSampler):
         return min(self.combos, key=lambda combo: count[combo])
 
 
-GRID = {"patience": [5, 10], "lr_blocks": [1e-4, 3e-4, 1e-3, 3e-3]}
+GRID = {"step_at": [12, 25, 40]}
 
 
 @dataclass
@@ -257,13 +259,18 @@ class Plateau:
 
 
 def scheduler(
-    kind: str, total: int, steps_per_epoch: int, plateau: Plateau
+    kind: str,
+    total: int,
+    steps_per_epoch: int,
+    plateau: Plateau,
+    step_at: int = STEP_AT,
 ) -> Callable[[torch.optim.Optimizer], LRScheduler]:
-    """The scheduler of `kind`: the harness's three, or "step" and "plateau"."""
+    """The scheduler of `kind`: the harness's three, or "step" (at epoch `step_at`) and
+    "plateau"."""
 
     def make(optimizer: torch.optim.Optimizer) -> LRScheduler:
         if kind == "step":
-            at = STEP_AT * steps_per_epoch
+            at = step_at * steps_per_epoch
             return LambdaLR(optimizer, lambda step: DROP if step >= at else 1.0)
         if kind == "plateau":
             return LambdaLR(optimizer, lambda step: plateau.factor)
@@ -279,7 +286,8 @@ class Patient(Lesson5):
     has two schedules more, "step" and "plateau"."""
 
     epochs: int = MAX_EPOCHS  # what the budget counts a trial as
-    trainer: frozenset[str] = Lesson5.trainer | {"patience"}  # a setting of the harness
+    trainer: frozenset[str] = Lesson5.trainer | {"patience", "step_at"}  # settings of
+    # the harness
     choices: dict[str, list[str]] = field(
         default_factory=lambda: {**CHOICES, "schedule": SCHEDULES}
     )
@@ -306,7 +314,13 @@ class Patient(Lesson5):
             device=DEVICE,
             optimizer_kwargs={"weight_decay": float(config.get("weight_decay", 0.01))},
             param_groups=lambda m: groups(m, config),
-            scheduler=scheduler(kind, epochs * steps, steps, plateau),
+            scheduler=scheduler(
+                kind,
+                epochs * steps,
+                steps,
+                plateau,
+                int(config.get("step_at", STEP_AT)),
+            ),
             scheduler_interval="step",
         )
         return training.fit(model, data.train, data.test, data.classes, watch)
