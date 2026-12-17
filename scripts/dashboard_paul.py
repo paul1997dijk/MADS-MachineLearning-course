@@ -19,7 +19,11 @@ to me, as `focus.toml` in the lesson's exercises folder tells them (what a study
 researches, how I got there, its design stage by stage with why each part works and the
 literature behind it, what it found), with a heatmap of its runs. Then "Studies": one tab
 with a dropdown to pick the study. "Notes": the why questions of every study, with their
-answers, how sure each is, and my own explanation, from `notes.toml` beside `focus.toml`. Last "Token/energy usage": the tokens of my
+answers, how sure each is, and my own explanation, from `notes.toml` beside `focus.toml`.
+"All students": every run the class handed in for the lesson, read from the class
+repository's main in the clone `../mads-runs` (fetched first; `class_runs`), as a Pareto
+plot coloured by student, with a study to pick (its idea, expectation and runs) and a
+sortable table of every study of the class. Last "Token/energy usage": the tokens of my
 conversations with Claude Code in this repository (read from its logs in
 `~/.claude/projects`), per day, switchable to estimates of the energy, CO2 and water they cost,
 with the totals on top; beside them the energy my laptop spent running studies, and a
@@ -36,6 +40,7 @@ import html
 import json
 import os
 import re
+import subprocess
 import tomllib
 from datetime import datetime
 from functools import cache
@@ -452,6 +457,103 @@ def references(lesson: int) -> list[dict]:
     return out
 
 
+RUNS_REPO = Path(__file__).resolve().parents[1].parent / "mads-runs"  # the class clone
+LESSON_PATH = re.compile(r"lesson(\d+)/([^/]+)/[^/]+\.json")
+
+
+def runs_git(*args: str, data: bytes | None = None) -> bytes:
+    """`git` in the clone of the class runs repository; its output, or b"" if it fails."""
+    done = subprocess.run(
+        ["git", "-C", str(RUNS_REPO), *args],
+        input=data,
+        capture_output=True,
+        check=False,
+    )
+    return done.stdout if done.returncode == 0 else b""
+
+
+def class_runs(lesson: int) -> list[dict]:
+    """Every finished run of the class in this lesson, as the class repository's main holds
+    them (`lesson<N>/<student>/<run_id>.json`, the files `collect_runs.py` reads), with
+    who ran it, its study and idea, its score, its costs and its settings. The branch is
+    fetched first (kept as it was when offline), and every file is read in one
+    `git cat-file --batch`, without building an Optuna store: that is what keeps this
+    fast where the class page is slow."""
+    if not RUNS_REPO.is_dir():
+        return []
+    remote = "upstream" if runs_git("remote").split().count(b"upstream") else "origin"
+    ref = f"refs/remotes/{remote}/main"
+    runs_git("fetch", "--quiet", remote, f"+refs/heads/main:{ref}")
+    listed = runs_git("ls-tree", "-r", "--full-tree", ref, f"lesson{lesson}/")
+    blobs = []
+    for line in listed.decode(errors="replace").splitlines():
+        meta, path = line.split("\t", 1)
+        m = LESSON_PATH.fullmatch(path)
+        if m and int(m.group(1)) == lesson:
+            blobs.append(meta.split()[2])
+    if not blobs:
+        return []
+    raw = runs_git("cat-file", "--batch", data="\n".join(blobs).encode() + b"\n")
+    out, at = [], 0
+    while at < len(raw):
+        head_end = raw.index(b"\n", at)
+        size = int(raw[at:head_end].split()[2])
+        body = raw[head_end + 1 : head_end + 1 + size]
+        at = head_end + 2 + size
+        try:
+            run = class_run(json.loads(body))
+        except (ValueError, KeyError, TypeError):
+            continue
+        if run:
+            out.append(run)
+    return out
+
+
+def class_run(sub: dict) -> dict | None:
+    """One submitted run as a point of the "All students" tab, or None if it did not
+    finish or has no score or cost."""
+    run = sub["run"]
+    attrs, study = run.get("attrs", {}), run.get("study", {}).get("attrs", {})
+    if run.get("status") != "COMPLETE":
+        return None
+    metrics = attrs.get("metrics") or {}
+    acc = metrics.get("accuracy", run.get("value"))
+    flops = attrs.get("flops_per_image")
+    if acc is None or not flops:
+        return None
+    epochs_run = len(attrs.get("train_loss") or [])
+    rows = attrs.get("rows_per_epoch")
+    config = attrs.get("config") if isinstance(attrs.get("config"), dict) else {}
+    setting = {
+        k: float(f"{v:.3g}") if isinstance(v, float) else v
+        for k, v in {**config, **run.get("params", {})}.items()
+    }
+    setting.pop("dataset", None)
+    experiment = run.get("experiment", "")
+    handed_out = bool(re.fullmatch(r"lesson\d+-notebook(-runs)?", experiment))
+    # the reruns of a study (its baseline and winner) stand in "<experiment>-runs"
+    own = re.sub(r"^lesson\d+-study-|-runs$", "", experiment)
+    return {
+        "who": sub["student"],
+        "study": study.get("study") or ("handed-out notebook" if handed_out else own),
+        "idea": study.get("idea", ""),
+        "idea_name": study.get("idea_name", ""),
+        "parents": study.get("idea_parents", ""),
+        "expects": study.get("expects", ""),
+        "searched": study.get("searched_axes", ""),
+        "role": attrs.get("role", "trial"),
+        "n": run.get("run_name", ""),
+        "acc": round(float(acc), 4),
+        "flops": int(flops),
+        "params": attrs.get("n_params"),
+        "train": 3 * int(flops) * int(rows) * epochs_run
+        if rows and epochs_run
+        else None,
+        "epochs": epochs_run or None,
+        "set": setting,
+    }
+
+
 PAGE = r"""<!doctype html>
 <html lang="en">
 <head>
@@ -615,7 +717,7 @@ function front(points, key = "flops") {
 const tabs = [{id: "front", title: "Front page"}, {id: "viz", title: "Visualisations"},
   ...(DATA.focus.length ? [{id: "focus", title: "My focus"}] : []),
   {id: "studies", title: "Studies"}, ...(DATA.notes.length ? [{id: "notes", title: "Notes"}] : []),
-  {id: "tokens", title: "Token/energy usage"}];
+  {id: "class", title: "All students"}, {id: "tokens", title: "Token/energy usage"}];
 // a study is #s<N>, shown on the Studies tab; #studies shows the one picked last
 let picked = Math.max(0, DATA.studies.findLastIndex(s => s.runs.length));
 function route() {
@@ -626,7 +728,7 @@ function route() {
   hideTip();
   if (study != null) picked = study;
   if (known === "front") renderFront(); else if (known === "viz") renderViz(); else if (known === "focus") renderFocus();
-  else if (known === "tokens") renderTokens(); else if (known === "notes") renderNotes(); else if (DATA.studies.length) renderStudy(picked);
+  else if (known === "tokens") renderTokens(); else if (known === "class") renderClass(); else if (known === "notes") renderNotes(); else if (DATA.studies.length) renderStudy(picked);
   else $("#main").innerHTML = `<p class="empty-note">No studies yet.</p>`;
 }
 $("#tabs").innerHTML = tabs.map(t => `<button role="tab" data-id="${t.id}">${esc(t.title)}</button>`).join("");
@@ -763,6 +865,127 @@ function drawHeat() {
     showTip(e, `<b>${esc(r.label)}</b> · ${bandName(+c.dataset.b)} FLOPs<br>best ${YS[yKey].name} <b>${r[yKey].toFixed(3)}</b> of ${n} run${n === 1 ? "" : "s"}<br><span class="k">trial ${r.n} · ${fmtInt(r.flops)} FLOPs</span>${settings(r.set) ? `<br><span class="k">${esc(settings(r.set))}</span>` : ""}`);
   });
   $("#heat").addEventListener("mouseleave", hideTip);
+}
+
+// ---------- all students ----------
+// every run of the class (DATA.class), coloured by who ran it; a study can be picked to
+// light up its runs, and the table below lists every study with its idea and best run
+const WHO = [...new Set(DATA.class.map(r => r.who))].sort();
+const whoColour = w => { const i = WHO.indexOf(w); return i < 8 ? `var(--series-${i + 1})` : "var(--muted-mark)"; };
+const STUDIES = Object.values(DATA.class.reduce((acc, r) => {
+  const k = r.who + "\u0000" + r.study;
+  const s = acc[k] ||= {key: k, who: r.who, study: r.study, idea: "", idea_name: "", parents: "", expects: "", searched: "", runs: []};
+  for (const f of ["idea", "idea_name", "parents", "expects", "searched"]) if (!s[f] && r[f]) s[f] = r[f];
+  s.runs.push(r); return acc; }, {})).map(s => ({...s, best: [...s.runs].sort((a, b) => b.acc - a.acc)[0]}));
+let classCost = "flops", classShown = new Set(WHO), classPick = null, classSort = {k: "acc", dir: -1};
+const studyKey = r => r.who + "\u0000" + r.study;
+const searchedOf = (s, set) => { const axes = (s.searched || "").split(",").map(a => a.trim()).filter(Boolean);
+  return axes.length ? Object.fromEntries(axes.filter(a => a in set).map(a => [a, set[a]])) : {}; };
+function renderClass() {
+  if (!DATA.class.length) { $("#main").innerHTML = `<p class="empty-note">No runs of the class found: the clone <code>../mads-runs</code> is missing or has no lesson ${DATA.lesson} on its main.</p>`; return; }
+  const hasTrain = DATA.class.some(r => r.train);
+  $("#main").innerHTML = `
+    <section class="card">
+      <h2 id="cparetotitle"></h2>
+      <p class="hint">Every finished run the class handed in for lesson ${DATA.lesson} (${DATA.class.length} runs, ${STUDIES.length} studies), coloured by who ran it, as the class repository's main held them when this page was built. The line is the class's front: the best accuracy for each cost. Toggle a student with the chips, pick a study below (or click a dot) to light up its runs; hover a dot for its study, idea and settings.</p>
+      <div class="controls" style="display:grid;grid-template-columns:max-content 1fr;gap:8px 14px;align-items:center">
+        <span>cost on the x-axis</span><span class="seg" id="ccostseg" style="margin:0">
+        <button data-c="flops">FLOPs per image</button><button data-c="params">parameters</button>${hasTrain ? `<button data-c="train">FLOPs of training</button>` : ""}</span>
+        <span>students</span><div class="chips" id="cwho" style="margin:0">${WHO.map(w => `<button class="chip" data-w="${esc(w)}" aria-pressed="true"><span class="dot" style="background:${whoColour(w)};display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:5px"></span>${esc(w)} · ${DATA.class.filter(r => r.who === w).length}</button>`).join("")}</div>
+        <span>study</span><select id="cpick" style="font:inherit;max-width:640px"><option value="">none picked</option>${STUDIES.slice().sort((a, b) => a.who.localeCompare(b.who) || a.study.localeCompare(b.study)).map(s => `<option value="${esc(s.key)}">${esc(s.who)} · ${esc(s.study)}</option>`).join("")}</select>
+      </div>
+      <div id="cpareto"></div>
+      <div class="legend">${WHO.map(w => `<span class="dot" style="background:${whoColour(w)}"></span> ${esc(w)}`).join(" ")}
+        <svg width="26" height="10"><line x1="0" y1="5" x2="26" y2="5" stroke="var(--text-primary)" stroke-width="1.5"/></svg> front of the students shown
+        <span class="dot" style="border:2px solid var(--text-primary);width:10px;height:10px"></span> runs of the picked study</div>
+    </section>
+    <section class="card" id="cpicked"></section>
+    <section class="card">
+      <h2>Every study of the class</h2>
+      <p class="hint">One row per study: its idea, what it builds on, its runs and its best run, with the settings its search varied. Click a header to sort, a row to pick the study in the plot.</p>
+      <div id="ctable" style="overflow-x:auto"></div>
+    </section>`;
+  const sync = () => { for (const b of document.querySelectorAll("#ccostseg button")) b.setAttribute("aria-pressed", b.dataset.c === classCost);
+    $("#cparetotitle").textContent = `Pareto front of the class: validation accuracy against ${COST[classCost].title}`; $("#cpick").value = classPick || ""; };
+  $("#ccostseg").addEventListener("click", e => { const b = e.target.closest("button"); if (!b) return; classCost = b.dataset.c; sync(); drawClassPareto(); });
+  $("#cwho").addEventListener("click", e => { const b = e.target.closest(".chip"); if (!b) return;
+    const w = b.dataset.w; classShown.has(w) ? classShown.delete(w) : classShown.add(w); b.setAttribute("aria-pressed", classShown.has(w)); drawClassPareto(); drawClassTable(); });
+  $("#cpick").addEventListener("change", e => pickClass(e.target.value || null));
+  sync(); drawClassPareto(); drawClassTable(); drawClassPicked();
+}
+function pickClass(k) { classPick = k; $("#cpick").value = k || ""; drawClassPareto(); drawClassTable(); drawClassPicked(); }
+function drawClassPareto() {
+  const el = $("#cpareto"); if (!el) return;
+  const W = Math.max(640, el.clientWidth), H = 460, m = {l: 56, r: 24, t: 14, b: 44};
+  const all = DATA.class.filter(p => classShown.has(p.who) && p[classCost] > 0);
+  if (!all.length) { el.innerHTML = `<p class="empty-note">No student shown.</p>`; return; }
+  const accs = all.map(p => p.acc), fl = all.map(p => p[classCost]);
+  const x0 = Math.log10(Math.min(...fl) * 0.85), x1 = Math.log10(Math.max(...fl) * 1.15);
+  const y0 = Math.floor(Math.min(...accs) * 20) / 20, y1 = Math.min(1.0, Math.ceil(Math.max(...accs) * 50) / 50 + 0.005);
+  const X = f => m.l + (Math.log10(f) - x0) / (x1 - x0) * (W - m.l - m.r);
+  const Y = a => m.t + (1 - (a - y0) / (y1 - y0)) * (H - m.t - m.b);
+  let g = "";
+  for (let a = Math.ceil(y0 * 20) / 20; a <= y1 + 1e-9; a += 0.05)
+    g += `<line class="gridline" x1="${m.l}" x2="${W - m.r}" y1="${Y(a)}" y2="${Y(a)}"/><text x="${m.l - 8}" y="${Y(a) + 4}" text-anchor="end">${a.toFixed(2)}</text>`;
+  const ticks = [3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16].flatMap(e => [1, 2, 3, 5].map(f => f * 10 ** e));
+  for (const d of ticks) { if (Math.log10(d) < x0 || Math.log10(d) > x1) continue;
+    g += `<line class="gridline" x1="${X(d)}" x2="${X(d)}" y1="${m.t}" y2="${H - m.b}"/><text x="${X(d)}" y="${H - m.b + 16}" text-anchor="middle">${fmtK(d)}</text>`; }
+  g += `<text x="${(W + m.l) / 2}" y="${H - 6}" text-anchor="middle">${COST[classCost].axis} · better is up and to the left</text>
+        <text transform="translate(14 ${(H - m.b) / 2}) rotate(-90)" text-anchor="middle">validation accuracy</text>`;
+  const sorted = [...all].sort((a, b) => a[classCost] - b[classCost] || b.acc - a.acc);
+  const fr = []; let best = -1; for (const p of sorted) if (p.acc > best) { fr.push(p); best = p.acc; }
+  g += `<path d="${fr.map((p, i) => (i ? `H${X(p[classCost])}V${Y(p.acc)}` : `M${X(p[classCost])},${Y(p.acc)}`)).join("") + `H${W - m.r}`}" fill="none" stroke="var(--text-primary)" stroke-width="1.5" stroke-opacity=".8"/>`;
+  const on = p => classPick && studyKey(p) === classPick;
+  const order = [...all].sort((a, b) => on(a) - on(b));
+  let dots = "";
+  for (const p of order) {
+    const i = DATA.class.indexOf(p), dim = classPick && !on(p);
+    dots += `<circle cx="${X(p[classCost])}" cy="${Y(p.acc)}" r="${on(p) ? 6 : 4.5}" fill="${whoColour(p.who)}"${dim ? ' fill-opacity=".25"' : ""} stroke="${on(p) ? "var(--text-primary)" : "var(--surface-1)"}" stroke-width="${on(p) ? 2 : 1.5}" data-i="${i}" style="cursor:pointer"/>`;
+  }
+  for (const p of fr) dots += `<circle cx="${X(p[classCost])}" cy="${Y(p.acc)}" r="9" fill="none" stroke="var(--text-primary)" stroke-width="1" pointer-events="none"/>`;
+  el.innerHTML = `<svg width="100%" viewBox="0 0 ${W} ${H}" role="img" aria-label="Pareto plot of the class">${g}${dots}</svg>`;
+  const svg = el.querySelector("svg");
+  svg.addEventListener("mousemove", ev => { const c = ev.target.closest("circle[data-i]"); if (!c) return hideTip();
+    const p = DATA.class[+c.dataset.i], s = STUDIES.find(x => x.key === studyKey(p));
+    const varied = settings(searchedOf(s, p.set));
+    showTip(ev, `<b>${esc(p.who)}</b> · ${esc(p.study)}${fr.includes(p) ? " · <b>on the class front</b>" : ""}<br>
+      ${p.idea ? `<span class="k">${esc(p.idea)}</span><br>` : ""}${esc(p.n)}${p.role !== "trial" ? ` (${esc(p.role)})` : ""} · accuracy <b>${p.acc.toFixed(3)}</b><br>
+      <span class="k">FLOPs</span> ${fmtK(p.flops)} · <span class="k">params</span> ${fmtInt(p.params)}${p.train ? ` · <span class="k">training</span> ${fmtK(p.train)}` : ""}${p.epochs ? ` · ${p.epochs} epochs` : ""}
+      ${varied ? `<br><span class="k">searched:</span> ${esc(varied)}` : ""}<br><span class="k">${esc(settings(p.set))}</span>`); });
+  svg.addEventListener("mouseleave", hideTip);
+  svg.addEventListener("click", ev => { const c = ev.target.closest("circle[data-i]"); if (c) pickClass(studyKey(DATA.class[+c.dataset.i])); });
+}
+function drawClassPicked() {
+  const el = $("#cpicked"); if (!el) return;
+  const s = STUDIES.find(x => x.key === classPick);
+  if (!s) { el.style.display = "none"; return; }
+  el.style.display = "";
+  const runs = [...s.runs].sort((a, b) => b.acc - a.acc);
+  const axes = (s.searched || "").split(",").map(a => a.trim()).filter(Boolean);
+  const fixed = Object.entries(s.best.set).filter(([k]) => !axes.includes(k));
+  el.innerHTML = `<h2>${esc(s.who)} · ${esc(s.study)}${s.idea_name ? ` <span style="color:var(--text-secondary);font-weight:400">· ${esc(s.idea_name)}</span>` : ""}</h2>
+    <p class="hint">${s.idea ? `<b>Idea:</b> ${esc(s.idea)}` : ""}${s.parents ? ` · <b>builds on</b> ${esc(s.parents)}` : ""}${s.expects ? `<br><b>Expects:</b> ${esc(s.expects)}` : ""}<br><b>Fixed:</b> ${esc(settings(Object.fromEntries(fixed)))}</p>
+    <div style="overflow-x:auto;max-height:340px"><table><thead><tr><th>run</th><th class="num">accuracy</th><th class="num">FLOPs</th><th class="num">parameters</th><th class="num">epochs</th>${axes.map(a => `<th>${esc(a)}</th>`).join("")}</tr></thead><tbody>
+    ${runs.map(r => `<tr><td>${esc(r.n)}${r.role !== "trial" ? ` <span class="k" style="color:var(--text-secondary)">(${esc(r.role)})</span>` : ""}</td><td class="num">${r.acc.toFixed(3)}</td><td class="num">${fmtK(r.flops)}</td><td class="num">${fmtInt(r.params)}</td><td class="num">${r.epochs ?? "–"}</td>${axes.map(a => `<td>${esc(r.set[a])}</td>`).join("")}</tr>`).join("")}
+    </tbody></table></div>`;
+}
+function drawClassTable() {
+  const el = $("#ctable"); if (!el) return;
+  const cols = [["who", "student"], ["study", "study"], ["idea", "idea"], ["parents", "builds on"], ["n", "runs"], ["acc", "best accuracy"], ["flops", "FLOPs of best"], ["set", "best run: what it searched"]];
+  const val = (s, k) => k === "n" ? s.runs.length : k === "acc" ? s.best.acc : k === "flops" ? s.best.flops : String(s[k] || "");
+  const rows = STUDIES.filter(s => classShown.has(s.who)).sort((a, b) => { const x = val(a, classSort.k), y = val(b, classSort.k);
+    return (typeof x === "number" ? x - y : x.localeCompare(y)) * classSort.dir; });
+  el.innerHTML = `<table><thead><tr>${cols.map(([k, t]) => `<th data-k="${k}" style="cursor:${k === "set" ? "default" : "pointer"};white-space:nowrap"${["n", "acc", "flops"].includes(k) ? ' class="num"' : ""}>${t}${classSort.k === k ? (classSort.dir < 0 ? " ↓" : " ↑") : ""}</th>`).join("")}</tr></thead><tbody>
+    ${rows.map(s => `<tr data-k="${esc(s.key)}" style="cursor:pointer${s.key === classPick ? ";background:color-mix(in srgb, var(--focus) 12%, transparent)" : ""}">
+      <td><span class="dot" style="background:${whoColour(s.who)};display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:5px"></span>${esc(s.who)}</td>
+      <td>${esc(s.study)}${s.idea_name ? `<br><span style="color:var(--text-secondary);font-size:12px">${esc(s.idea_name)}</span>` : ""}</td>
+      <td style="min-width:220px">${esc(s.idea)}</td><td>${esc(s.parents)}</td><td class="num">${s.runs.length}</td>
+      <td class="num">${s.best.acc.toFixed(3)}</td><td class="num">${fmtK(s.best.flops)}</td><td style="font-size:12px;color:var(--text-secondary)">${esc(settings(searchedOf(s, s.best.set)) || "–")}</td></tr>`).join("")}
+    </tbody></table>`;
+  el.querySelector("thead").addEventListener("click", e => { const th = e.target.closest("th[data-k]"); if (!th || th.dataset.k === "set") return;
+    classSort = {k: th.dataset.k, dir: classSort.k === th.dataset.k ? -classSort.dir : (["n", "acc"].includes(th.dataset.k) ? -1 : 1)}; drawClassTable(); });
+  el.querySelector("tbody").addEventListener("click", e => { const tr = e.target.closest("tr[data-k]"); if (!tr) return;
+    pickClass(tr.dataset.k === classPick ? null : tr.dataset.k); $("#cpareto").scrollIntoView({behavior: "smooth", block: "center"}); });
 }
 
 // ---------- the visualisations tab ----------
@@ -1337,7 +1560,7 @@ function renderStudy(i) {
 }
 
 addEventListener("resize", () => { const h = location.hash || "#front";
-  if (h === "#front") drawPareto(); else if (h === "#viz") drawCurves(); else if (h === "#tokens") drawTokens(); });
+  if (h === "#front") drawPareto(); else if (h === "#viz") drawCurves(); else if (h === "#tokens") drawTokens(); else if (h === "#class") drawClassPareto(); });
 route();
 </script>
 </body>
@@ -1356,6 +1579,7 @@ def main() -> None:
         "lesson": args.lesson,
         "studies": studies(args.lesson, folder),
         "refs": references(args.lesson),
+        "class": class_runs(args.lesson),
         "focus": focus(folder),
         "notes": notes(folder),
         "tokens": token_usage(),
