@@ -197,6 +197,7 @@ class Patience:
     best: float = -1.0
     epoch: int = 0  # the kept epoch, counted from 1
     waited: int = 0
+    seen: int = 0  # the epochs that ran
     state: dict[str, Tensor] = field(default_factory=dict)
     confusion: Confusion | None = None
     fit: Fit = field(default_factory=Fit)
@@ -205,6 +206,7 @@ class Patience:
         """Record the fit after `epoch` (counted from 0); True when the run should stop."""
         accuracy = fit.scores().accuracy
         self.fit = fit
+        self.seen = epoch + 1
         if accuracy > self.best:
             self.best, self.epoch, self.waited = accuracy, epoch + 1, 0
             self.state = {
@@ -319,6 +321,12 @@ class Patient(Lesson5):
             self.train(model, data, config, watch)
         except Settled:
             pass
+        setting = ", ".join(f"{name}={config.get(name)}" for name in GRID)
+        print(
+            f"\nrun done : {setting}  accuracy {patience.best:.3f}  (best epoch "
+            f"{patience.epoch} of {patience.seen})",
+            flush=True,
+        )
         return patience.kept()
 
 
