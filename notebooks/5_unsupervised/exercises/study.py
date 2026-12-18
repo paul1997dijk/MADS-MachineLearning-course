@@ -148,13 +148,13 @@ SPACE = Space(
     }
 )
 
-# How many minutes do you give this study, on this machine? It runs on Colab's T4; the
-# budget counts with the notebook's 310 s a trial of 30 epochs there, so 619 s at 60
-# epochs. A base block costs 4x a small one, but at 65 or 17 tokens a run costs no more
-# than a small block on all 257 tokens, and patience ends a run at about 40 epochs.
-# 2 settings x 5 runs = 10 trials, plus the baseline and the winner: 12 x 619 s = 124
-# minutes at most.
-MINUTES = 124
+# How many minutes do you give this study, on this machine? It runs on the laptop (CPU);
+# the budget counts with the notebook's 310 s a trial of 30 epochs (Colab), so 619 s at
+# 60 epochs, while a base run here takes about 10 minutes at 4x4 and 30 at 2x2 (4x the
+# FLOPs of small): about 1,200 s on average, twice what the budget counts. So time is
+# the cap: 20 trials allowed, a timeout of 20 x 619 s = 3.4 hours, which fits about 10
+# runs at that pace (5 per merge; the grid keeps them even), plus the winner's rerun.
+MINUTES = 227
 MEASURED_ON = None  # None: the notebook's own trials, measured on Colab's GPU
 
 
