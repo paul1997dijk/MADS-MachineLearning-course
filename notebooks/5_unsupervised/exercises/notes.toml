@@ -109,3 +109,10 @@ a = "Ran on the laptop (CPU), 15 trials, 5 per setting, block lr 1e-4, patience 
 sure = "fairly sure"
 mine = "The model is overfitting."
 predicted = "Accuracy goes up with a later step, because more learning is done at full speed, until a point where the full lr starts to overshoot: that is where the step should come in; training longer than that reaches a point where learning has stopped."
+
+[["paul-11-dropout-merge".notes]]
+q = "Why does dropout not raise accuracy, although study 10 showed the model overfits?"
+a = "Ran on the laptop (CPU), 29 trials (the laptop slept overnight, the budget ran out, so 4x4 without dropout has 4 runs), block lr 1e-4, step at 12, patience 10. Mean accuracy (sd) at dropout 0 / 0.2 / 0.5: merge 2x2 0.885 (0.010) / 0.877 (0.013) / 0.874 (0.010); merge 4x4 0.876 (0.006) / 0.873 (0.007) / 0.875 (0.004). Winner (2x2, no dropout) reran at 0.886; best single run 0.897; baseline 0.548. The gap between validation and train loss at the best epoch: 2x2 0.17 / 0.14 / 0.00; 4x4 0.16 / 0.10 / 0.03. Dropout did stop the overfitting (at 0.5 the gap is gone), but the lowest validation loss did not fall (2x2 0.303 / 0.318 / 0.333): closing the gap pulled the train loss up to the validation loss, not the validation loss down. So the overfitting was a side effect, not the limit: with these 4,000 images and these features the model cannot learn more that holds on new images. Study 3 (2,000 to 4,000 labels) and the class (dinov2-base, +5-6 points) point to the two ways up: more images (all 4,000 are used) or more information per image. Caveat: the train loss is measured with dropout on, which itself raises it a little."
+sure = "fairly sure"
+mine = "There is not enough data for the model to learn further. More information per image might work, looking at the results of my fellow students; study 3 also points towards more labels."
+predicted = "Accuracy goes up with dropout, because the current design overfits and dropout fights the overfitting."
