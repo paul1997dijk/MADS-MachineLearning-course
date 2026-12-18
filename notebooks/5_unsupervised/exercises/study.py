@@ -43,7 +43,7 @@ from torch import Tensor, nn
 from torch.optim.lr_scheduler import LambdaLR, LRScheduler
 
 from hpo.exercise import Data, Exercise, Questions
-from hpo.measure import Confusion, Fit, OnEpoch, Training
+from hpo.measure import Confusion, Fit, OnEpoch, ScoreMetric, Training
 from hpo.record import Idea
 from hpo.search import Choice, Config, Space
 
@@ -317,7 +317,12 @@ class Patient(Lesson5):
             logdir=self.store.logdir(),
             optimizer=torch.optim.AdamW,
             device=DEVICE,
-            optimizer_kwargs={"weight_decay": float(config.get("weight_decay", 0.01))},
+            optimizer_kwargs={
+                "weight_decay": float(config.get("weight_decay", 0.01)),
+                "betas": (0.9, 0.999),
+                "eps": 1e-8,
+                "amsgrad": False,
+            },
             param_groups=lambda m: groups(m, config),
             scheduler=scheduler(
                 kind,
@@ -327,6 +332,13 @@ class Patient(Lesson5):
                 int(config.get("step_at", STEP_AT)),
             ),
             scheduler_interval="step",
+            metrics=[
+                ScoreMetric("accuracy", data.classes),
+                ScoreMetric("macro_recall", data.classes),
+                ScoreMetric("macro_f1", data.classes),
+            ],
+            earlystop_kwargs=None,  # my own Patience stops a run (fit), not the trainer's
+            loss_fn=nn.CrossEntropyLoss(weight=None, label_smoothing=0.0),
         )
         return training.fit(model, data.train, data.test, data.classes, watch)
 

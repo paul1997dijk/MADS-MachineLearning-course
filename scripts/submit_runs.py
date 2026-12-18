@@ -32,6 +32,7 @@ import re
 import shutil
 import subprocess
 import sys
+from collections import Counter
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -46,11 +47,13 @@ from pydantic import ValidationError
 from run_submission import (
     ARTIFACT_SUFFIXES,
     MAX_ARTIFACT_BYTES,
+    MAX_CHANGED_FILES,
     SCHEMA,
     SCHEMA_MEASURES,
     Submission,
     explain,
     load,
+    surplus_confusion,
 )
 
 from hpo.record.store import default_root
@@ -499,9 +502,15 @@ def submitted_upstream(repo: Path, sub: Submission) -> bool:
 
 
 def submitted_on_branch(repo: Path, sub: Submission) -> bool:
+    """True when the branch holds this run as `sub` would be written. A file with a
+    confusion matrix the class repository refuses is written again."""
     path = repo / sub.relpath()
     try:
-        return path.exists() and load(path).content_hash() == sub.content_hash()
+        return (
+            path.exists()
+            and load(path).content_hash() == sub.content_hash()
+            and not surplus_confusion(path.read_bytes())
+        )
     except ValueError:
         return False
 
@@ -545,6 +554,23 @@ def ensure_pull_request(slug: str, login: str, branch: str, lesson: int) -> str:
     return created.stdout.strip().splitlines()[-1]
 
 
+def too_many_runs_text(n: int, lesson: int, new: list[Submission]) -> str:
+    """Why `submit` stops before it writes: its pull request would hold `n` files, more
+    than the check on the class repository reads, and how to submit `new` in parts."""
+    per_study = Counter(s.run.experiment for s in new)
+    studies = "\n".join(f"  {name:<48} {k:>5}" for name, k in sorted(per_study.items()))
+    return (
+        f"{n} runs would go into one pull request, and the check on the class "
+        f"repository reads at most {MAX_CHANGED_FILES} per pull request: it lays out "
+        "and validates every file, and has to finish within its time limit.\n"
+        "Nothing is written or pushed. The number of runs you submit in total has no "
+        "limit: submit one study at a time, and let each pull request merge before "
+        "the next.\n\n"
+        f'  make share LESSON={lesson} ARGS="--experiment <study>"\n\n'
+        f"your studies with runs to submit, and how many:\n{studies}"
+    )
+
+
 def submit(
     repo: Path,
     lesson: int,
@@ -568,6 +594,13 @@ def submit(
         for s in subs
         if not submitted_upstream(repo, s) and not submitted_on_branch(repo, s)
     ]
+    waiting = git(
+        repo, "diff", "--name-only", "--diff-filter=AM", f"upstream/{BASE}", "HEAD",
+        "--", f"{branch}/{login}/",
+    ).stdout.split()  # fmt: skip
+    in_request = {*waiting, *(s.relpath() for s in new)}
+    if len(in_request) > MAX_CHANGED_FILES:
+        sys.exit(too_many_runs_text(len(in_request), lesson, new))
     stale = stale_files(repo, branch, login, subs) if prune else []
     if new or stale:
         merge(repo, f"upstream/{BASE}", ident)

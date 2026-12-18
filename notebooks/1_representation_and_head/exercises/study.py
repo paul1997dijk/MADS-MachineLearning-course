@@ -103,6 +103,8 @@ def main() -> None:
         pruner=optuna.pruners.PercentilePruner(
             75.0, n_startup_trials=5, n_warmup_steps=4
         ),
+        sampler=optuna.samplers.RandomSampler(),
+        like="lesson1-notebook",
     )
     exercise.run()
 

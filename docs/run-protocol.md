@@ -160,8 +160,9 @@ def objective(trial):
   `train_loss` and `test_loss`. Every metric is computed over the whole test set at once:
   macro recall, precision and F1 averaged over batches are other numbers. The user attr
   `confusion` holds the confusion matrix over all the repeats (`classes`, and `counts`
-  with one row per true class), so a metric that counts can be derived later from runs
-  already shared. A class
+  with one row per true class), so a metric that counts can be derived later. Every run
+  keeps it in the student's own store; a submission carries it for a `final` run only,
+  the winner of a study, since it is `n x n` numbers for `n` classes. A class
   without rows in the test set has no recall and no F1, and is left out of the means of
   `macro_recall` and `macro_f1` rather than counted as 0.
 - **The objective**: a study names the one metric that is its trials' value and that
@@ -358,7 +359,7 @@ to `main`:
   them with `--actor <author of the pull request>`. Every changed path must be a valid
   `lesson<N>/<author>/<run_id>.json`, a regular file, with the author spelled exactly as
   their login; no run, by id or by content, may sit in another student's directory; and
-  a pull request changes at most 1000 files. A failure is posted as one comment on the
+  a pull request changes at most 5000 files. A failure is posted as one comment on the
   pull request and fails the check; a pass is squash-merged, unless `AUTO_MERGE` is
   `false`.
 - **A push to `main`** (your own) is validated as a set of changed files under
@@ -480,7 +481,7 @@ this, what was the idea, what did you learn when it disappointed.
   `collect_runs.py` imports both; nothing else breaks.
 - **A file the check accepts can still be one Optuna refuses.** `collect_runs.py` skips
   such a run with one line and imports the rest.
-- **There is no cap on what one student submits over time**, beyond 1000 files and 2 MB
+- **There is no cap on what one student submits over time**, beyond 5000 files and 2 MB
   per file in one pull request.
 
 ## Why not a tracking server

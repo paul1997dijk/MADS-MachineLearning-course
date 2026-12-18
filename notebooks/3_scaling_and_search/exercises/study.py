@@ -118,13 +118,13 @@ class Grid(optuna.samplers.BaseSampler):
         random.Random(0).shuffle(self.combos)
         self.other = optuna.samplers.RandomSampler()
 
-    def infer_relative_search_space(self, study, trial):
+    def infer_relative_search_space(self, study, trial):  # noqa: ANN001, ANN201
         return {}
 
-    def sample_relative(self, study, trial, search_space):
+    def sample_relative(self, study, trial, search_space):  # noqa: ANN001, ANN201
         return {}
 
-    def sample_independent(self, study, trial, param_name, param_distribution):
+    def sample_independent(self, study, trial, param_name, param_distribution):  # noqa: ANN001, ANN201
         if param_name not in self.names:
             return self.other.sample_independent(
                 study, trial, param_name, param_distribution

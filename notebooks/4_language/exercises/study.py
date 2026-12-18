@@ -38,7 +38,7 @@ from torch import nn
 from torch.optim.lr_scheduler import ExponentialLR
 
 from hpo.exercise import Data, Exercise, Questions
-from hpo.measure import Fit, OnEpoch, Training
+from hpo.measure import Fit, OnEpoch, ScoreMetric, Training
 from hpo.record import Idea
 from hpo.search import Choice, Config, Float, Int, Space  # noqa: F401  (Float: a range)
 
@@ -131,13 +131,13 @@ class Grid(optuna.samplers.BaseSampler):
         random.Random(0).shuffle(self.combos)
         self.other = optuna.samplers.RandomSampler()
 
-    def infer_relative_search_space(self, study, trial):
+    def infer_relative_search_space(self, study, trial):  # noqa: ANN001, ANN201
         return {}
 
-    def sample_relative(self, study, trial, search_space):
+    def sample_relative(self, study, trial, search_space):  # noqa: ANN001, ANN201
         return {}
 
-    def sample_independent(self, study, trial, param_name, param_distribution):
+    def sample_independent(self, study, trial, param_name, param_distribution):  # noqa: ANN001, ANN201
         if param_name not in self.names:
             return self.other.sample_independent(
                 study, trial, param_name, param_distribution
@@ -186,10 +186,25 @@ class Scheduled(Lesson4):
             epochs=int(config.get("epochs", EPOCHS)),
             logdir=self.store.logdir(),
             optimizer=torch.optim.AdamW,
-            device="cpu",
+            optimizer_kwargs={
+                "weight_decay": 0.01,
+                "betas": (0.9, 0.999),
+                "eps": 1e-8,
+                "amsgrad": False,
+            },
+            param_groups=None,  # every parameter in one group, at `lr`
             scheduler=(lambda opt: ExponentialLR(opt, gamma=decay))
             if decay < 1
             else None,
+            scheduler_interval="epoch",
+            metrics=[
+                ScoreMetric("accuracy", data.classes),
+                ScoreMetric("macro_recall", data.classes),
+                ScoreMetric("macro_f1", data.classes),
+            ],
+            earlystop_kwargs=None,  # a run stops through my Patience
+            loss_fn=nn.CrossEntropyLoss(weight=None, label_smoothing=0.0),
+            device="cpu",
         )
         try:
             training.fit(model, data.train, data.test, data.classes, watch)

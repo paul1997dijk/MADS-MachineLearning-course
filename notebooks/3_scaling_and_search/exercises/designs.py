@@ -320,7 +320,7 @@ class Mix(nn.Module):
             heads = [
                 Head(config, self.d_in, n_classes) for _ in range(config.n_experts)
             ]
-            self.experts = SparseMoE(heads, self.d_in, n_classes, k=1)
+            self.experts = SparseMoE(heads, self.d_in, n_classes, k=1, normalize=False)
         else:
             self.dense = Head(config, self.d_in, n_classes)
 

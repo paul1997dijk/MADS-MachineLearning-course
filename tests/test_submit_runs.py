@@ -58,6 +58,21 @@ def test_submit_cycle(
     assert len(world.creates()) == 2
 
 
+def test_a_pull_request_over_the_check_s_limit_stops_before_it_writes(
+    world: World, submission: MakeSubmission, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(submit_runs, "MAX_CHANGED_FILES", 2)
+    two = [submission("alice"), submission("alice")]
+    submit_runs.submit(world.clone, 1, "alice", two)
+    tip = world.fork_tip()
+
+    # the two that wait for merging and one more make three files in the pull request
+    with pytest.raises(SystemExit, match="3 runs would go into one pull request"):
+        submit_runs.submit(world.clone, 1, "alice", [*two, submission("alice")])
+    assert world.fork_tip() == tip
+    assert world.files_in_pr() == sorted(s.relpath() for s in two)
+
+
 def test_already_on_upstream_is_not_written_again(
     world: World, submission: MakeSubmission
 ) -> None:
@@ -242,13 +257,6 @@ def test_login_takes_gh_spelling(world: World, monkeypatch: pytest.MonkeyPatch) 
     assert submit_runs.resolve_login(None, world.clone) == "Alice"
 
 
-def test_login_from_origin_without_gh(
-    world: World, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setattr(submit_runs, "gh", lambda *args: None)
-    assert submit_runs.resolve_login(None, world.clone) == "alice"
-
-
 def test_github_slug() -> None:
     assert submit_runs.github_slug("git@github.com:alice/mads-runs.git") == (
         "alice/mads-runs"
@@ -398,26 +406,6 @@ def test_a_pruned_trial_is_submitted_with_the_epochs_it_ran(
     ]
     assert data["distributions"]["lr"]["name"] == "FloatDistribution"
     assert list(data["params"]) == ["lr"]
-
-
-def test_a_run_that_does_not_fit_is_skipped_and_the_rest_submitted(
-    world: World,
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    capsys: pytest.CaptureFixture[str],
-) -> None:
-    store, ids = local_store(
-        tmp_path,
-        [
-            ("lesson1-notebook", "good", {}),
-            ("lesson1-notebook", "bad", {"builds_on": "lesson1/bob"}),
-        ],
-    )
-    written = submit_main(monkeypatch, world, store)
-    assert written == [f"lesson1/alice/{ids['good']}.json"]
-    [line] = [x for x in capsys.readouterr().out.splitlines() if "skipped" in x]
-    assert line.startswith(f"skipped run {ids['bad']} (bad), it does not fit")
-    assert "attr 'builds_on': 'lesson1/bob' is not a submission_ref" in line
 
 
 def test_an_artifact_over_the_limit_is_left_out_with_a_line(

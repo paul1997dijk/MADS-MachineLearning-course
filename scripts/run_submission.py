@@ -14,8 +14,11 @@ the design script `design.py`), and where the code came from. Schema `mads-run/2
 
 A run logs every metric of `hpo.measure.metrics` in the user attrs `metrics` (the value after the
 last epoch, or the mean over the repeats) and `metrics_std` (the spread over the
-repeats), and the confusion matrix over all its repeats in `confusion`, from which a
-metric that counts can be derived later. Its study names its objective, the metric
+repeats). The confusion matrix over all its repeats, the user attr `confusion`, is
+submitted by a `final` run only, the winner of a study: it is `n x n` numbers for `n`
+classes, and the per-class metrics of every run are in `metrics` already. On any other
+run the attr is read, checked and left out; the student's own store keeps it. Its study
+names its objective, the metric
 that is the trial's value, in the study attr `objective`. A run without `metrics` logs
 its value only, and a study without `objective` is on accuracy.
 
@@ -49,9 +52,10 @@ import json
 import math
 import re
 import sys
+from collections.abc import Iterable
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any, Literal, TypeGuard
 
 from pydantic import (
     BaseModel,
@@ -69,7 +73,8 @@ MAX_FILE_BYTES = 2_000_000
 MAX_ARTIFACT_BYTES = 256_000
 # One user attr, measured as JSON: large enough for the confusion of 321 classes.
 MAX_ATTR_BYTES = 1_000_000
-MAX_CHANGED_FILES = 1000
+# The files of one pull request: what its check lays out and reads within its timeout.
+MAX_CHANGED_FILES = 5000
 ARTIFACT_SUFFIXES = (".json", ".txt", ".md", ".yaml", ".yml", ".py")
 # Every pattern is used with fullmatch, so a trailing newline never slips through.
 LOGIN = re.compile(r"[A-Za-z0-9][A-Za-z0-9-]{0,38}", re.ASCII)  # GitHub's login rule
@@ -100,6 +105,8 @@ SCALAR_METRICS = ("accuracy", "macro_recall", "macro_f1")
 PER_CLASS_METRICS = ("recall", "precision", "f1")
 OBJECTIVES = SCALAR_METRICS
 DEFAULT_OBJECTIVE = "accuracy"
+# The roles whose run keeps its confusion matrix in a submission.
+KEEPS_CONFUSION = ("final",)
 # The name of a measure (the user attr `measures`), which may be a study's objective.
 MEASURE_NAME = re.compile(r"[a-z][a-z0-9_]{0,63}", re.ASCII)
 # A class name as a dataset writes it, `domain/class` in a mix of datasets.
@@ -187,7 +194,7 @@ def idea_words(text: str) -> str:
     return " ".join(text.lower().split())
 
 
-def idea_parents(value: Any) -> list[str]:
+def idea_parents(value: object) -> list[str]:
     """The names in the study attr `idea_parents`, comma-separated; [] when empty."""
     return [] if not isinstance(value, str) or not value else value.split(",")
 
@@ -254,7 +261,7 @@ def check_idea(attrs: dict[str, Any]) -> None:
         raise ValueError("study attr 'idea_parents' names this idea itself")
 
 
-def check_metrics(key: str, metrics: Any, spread: bool = False) -> None:
+def check_metrics(key: str, metrics: object, spread: bool = False) -> None:
     """The user attr `metrics` (or, with `spread`, `metrics_std`): the scalar metrics as
     numbers, the metrics per class as a mapping of class name to number; a metric is
     between 0 and 1, a spread at least 0."""
@@ -265,7 +272,7 @@ def check_metrics(key: str, metrics: Any, spread: bool = False) -> None:
     if unknown:
         raise ValueError(f"attr {key!r}: unknown metrics {unknown}; known are {known}")
 
-    def number(name: str, value: Any) -> None:
+    def number(name: str, value: object) -> None:
         if not is_number(value) or value < 0 or (not spread and value > 1):
             bound = "at least 0" if spread else "between 0 and 1"
             raise ValueError(f"attr {key!r}: {name} is a number {bound}")
@@ -288,7 +295,7 @@ def check_metrics(key: str, metrics: Any, spread: bool = False) -> None:
             number(f"{name}/{cls}", value)
 
 
-def check_measures(key: str, measures: Any, spread: bool = False) -> None:
+def check_measures(key: str, measures: object, spread: bool = False) -> None:
     """The user attr `measures`: per measure, named by `MEASURE_NAME` and none of the
     metrics of the confusion, a finite number (with `spread`, at least 0)."""
     if not isinstance(measures, dict):
@@ -309,7 +316,7 @@ def check_measures(key: str, measures: Any, spread: bool = False) -> None:
             raise ValueError(f"attr {key!r}: {name} is {bound}")
 
 
-def check_confusion(confusion: Any) -> None:
+def check_confusion(confusion: object) -> None:
     """The user attr `confusion`: the names of the classes, and per true class the count
     of test rows predicted as each class, over every repeat of the run."""
     if not isinstance(confusion, dict) or set(confusion) != {"classes", "counts"}:
@@ -326,11 +333,55 @@ def check_confusion(confusion: Any) -> None:
         not isinstance(counts, list)
         or len(counts) != n
         or not all(isinstance(row, list) and len(row) == n for row in counts)
-        or not all(is_number(v, integer=True) and v >= 0 for row in counts for v in row)
+        # a whole number sqlite holds; `type` and not `isinstance`, which takes a bool
+        or not all(type(v) is int and 0 <= v <= MAX_INT for row in counts for v in row)
     ):
         raise ValueError(
             f"attr 'confusion': counts is {n} x {n} whole numbers, one row per class"
         )
+
+
+def surplus_confusion(raw: bytes) -> bool:
+    """True when the file `raw` holds the confusion of a run that is not `final`: what
+    a copy of the course from before `KEEPS_CONFUSION` writes."""
+    try:
+        attrs = json.loads(raw)["run"]["attrs"]
+    except (ValueError, KeyError, TypeError, RecursionError):
+        return False
+    return (
+        isinstance(attrs, dict)
+        and "confusion" in attrs
+        and attrs.get("role") not in KEEPS_CONFUSION
+    )
+
+
+def surplus_confusion_text(rels: list[str]) -> str:
+    """What the check tells a student whose changed files `rels` hold a confusion matrix
+    for a run that is not `final`: what happened, why it is refused, what to do."""
+    lesson = rels[0].split("/", 1)[0].removeprefix("lesson")
+    return (
+        f"{len(rels)} file(s) of this pull request (the first: {rels[0]}) hold the "
+        "confusion matrix of a run that is not the final run of its study. Your copy "
+        "of the course is behind: it writes that matrix into the file of every run, "
+        "and the class repository takes it from a final run only, since a matrix is "
+        "classes x classes numbers for each run. Nothing is wrong with your runs. "
+        "Update the course and submit again: `git pull` in your course repository, "
+        f"then `make share LESSON={lesson}`. The script writes these files again, "
+        "without the matrix."
+    )
+
+
+def too_many_files_text(n: int) -> str:
+    """What the check tells a student whose pull request changes `n` files, more than
+    `MAX_CHANGED_FILES`: what happened, why it is refused, what to do."""
+    return (
+        f"this pull request changes {n} run files, and the check reads at most "
+        f"{MAX_CHANGED_FILES} in one pull request: it lays out and validates every "
+        "file, and has to finish within its time limit. The number of runs you submit "
+        "in total has no limit. Submit one study at a time, each in a pull request of "
+        "its own that is merged before the next: "
+        '`make share LESSON=<N> ARGS="--experiment <study>"`'
+    )
 
 
 def lookup(metrics: dict[str, Any], name: str) -> float | None:
@@ -345,7 +396,7 @@ def lookup(metrics: dict[str, Any], name: str) -> float | None:
     return float(found) if isinstance(found, int | float) and is_number(found) else None
 
 
-def is_number(value: Any, integer: bool = False) -> bool:
+def is_number(value: object, integer: bool = False) -> TypeGuard[int | float]:
     """A finite number that sqlite and a plot can hold; with `integer`, a whole one."""
     if isinstance(value, bool) or not isinstance(value, int | float):
         return False
@@ -354,7 +405,7 @@ def is_number(value: Any, integer: bool = False) -> bool:
     return is_finite(value)
 
 
-def is_finite(value: Any) -> bool:
+def is_finite(value: object) -> bool:
     """False for NaN, an infinity, and a number beyond what sqlite stores."""
     if isinstance(value, bool) or not isinstance(value, int | float):
         return True
@@ -375,7 +426,7 @@ def shown(path: str) -> str:
     return path if path.isprintable() else repr(path)
 
 
-def check_keys(kind: str, keys: Any) -> None:
+def check_keys(kind: str, keys: Iterable[str]) -> None:
     for key in keys:
         if not KEY.fullmatch(key):
             raise ValueError(
@@ -445,7 +496,7 @@ class Distribution(BaseModel):
             raise ValueError("a log range starts above 0 and has no step")
         return self
 
-    def holds(self, value: Any) -> bool:
+    def holds(self, value: object) -> bool:
         """Whether `value` is one this distribution can give, as Optuna decides it."""
         a = self.attributes
         if self.name == "CategoricalDistribution":
@@ -570,6 +621,8 @@ class Run(BaseModel):
             check_metrics("metrics_std", v["metrics_std"], spread=True)
         if "confusion" in v:
             check_confusion(v["confusion"])
+            if v.get("role") not in KEEPS_CONFUSION:
+                v = {key: value for key, value in v.items() if key != "confusion"}
         if "measures" in v:
             check_measures("measures", v["measures"])
         for ref in builds_on(v):
@@ -875,7 +928,8 @@ def check(
     changed), and then every one of them must be a `lesson<N>/<student>/<run_id>.json`
     path, checked before anything else; with them, `actor` adds the rule that a student
     only writes inside the directory spelled exactly as their login. A run, by id or by
-    content, may sit in one student's directory only. An idea builds on ideas that are
+    content, may sit in one student's directory only. A changed file holds a confusion
+    matrix only for a `final` run. An idea builds on ideas that are
     under `root`, and its name stands for one id there."""
     problems = []
     if files is None:
@@ -885,6 +939,7 @@ def check(
     else:
         rels = [f for f in files if f]
     index: Index | None = None
+    surplus: list[str] = []
 
     for rel in rels:
         m = PATH.fullmatch(rel)
@@ -925,6 +980,8 @@ def check(
         except ValueError as e:  # pydantic's ValidationError is a ValueError
             problems.extend(f"{rel}: {line}" for line in explain(e))
             continue
+        if files is not None and surplus_confusion(path.read_bytes()):
+            surplus.append(rel)
         if index is None:
             index = Index(root)
         copied = sorted(index.copies.get(sub.copy_hash(), set()) - {owner, *others})
@@ -948,6 +1005,8 @@ def check(
                     f"{rel}: builds on the idea {parent}, which is not in the class "
                     "repository; an idea builds on ideas that are published"
                 )
+    if surplus:
+        problems.append(surplus_confusion_text(surplus))
     return problems
 
 
@@ -1007,10 +1066,7 @@ def main() -> None:
     teachers = {t.strip().lower() for t in args.teachers.split(",") if t.strip()}
     files = read_files(args.files, args.files_from)
     if files is not None and len(files) > MAX_CHANGED_FILES:
-        too_many = (
-            f"the change touches {len(files)} files, more than {MAX_CHANGED_FILES}"
-        )
-        problems = [f"{too_many}; submit in smaller parts"]
+        problems = [too_many_files_text(len(files))]
     else:
         problems = check(args.root, files, args.actor, teachers)
     for p in problems:
