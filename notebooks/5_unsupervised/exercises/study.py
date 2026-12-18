@@ -49,21 +49,22 @@ from hpo.search import Choice, Config, Space
 
 # What is your study called? Your first name, a dash, and what it studies, in lowercase
 # letters, digits and dashes: "sam-two-blocks-from-scratch".
-STUDY = "paul-11-dropout-merge"
+STUDY = "paul-12-base-merge"
 
 # What does your study investigate, in a few words of your own? `builds_on` names the
 # idea yours starts from: the exercise as handed out (below), or an idea of the class by
 # its name as `make dashboard LESSON=5` shows it: builds_on="blissful-bee-18".
 IDEA = Idea.of(
-    "study 10 overfits: dropout 0, 0.2 or 0.5 in the head x merge 2x2 or 4x4",
-    builds_on="deep-lemming-36",  # study 10: 0.879-0.882, train loss 0.06-0.12
+    "more information per token: dinov2-base instead of small, at merge 2x2 or 4x4",
+    builds_on="limber-walrus-37",  # study 11: small 2x2 0.885, 4x4 0.876; dropout no help
 )
 
 # What do you expect to happen, and why? One line, written before you run. It is stored
 # with the study and never checked: it is there so the result can surprise you.
 EXPECTS = (
-    "accuracy goes up with dropout, because the current design overfits and dropout "
-    "fights the overfitting"
+    "base works better than small at both merges, because each token carries more "
+    "information (768 numbers instead of 384) and information per image is what "
+    "limits the model now"
 )
 
 # Which metric does the search maximise? "accuracy", or "macro_recall" when every count
@@ -125,7 +126,7 @@ SCHEDULES = ["constant", "warmup-cosine", "warmup-linear", "step", "plateau"]
 SPACE = Space(
     {
         "dataset": "clevr-count",
-        "encoder": "dinov2-small",
+        "encoder": "dinov2-base",  # the question: 4x wider blocks, richer tokens
         "unfrozen": 1,  # study 1: 3 blocks cost 3x the FLOPs for about 5 points
         "start": "pretrained",
         "n_labels": 4000,  # study 3: 0.894 against 0.850 at 2,000
@@ -138,12 +139,8 @@ SPACE = Space(
         "attend": False,  # study 7: attend lost 2.3 points
         "depth": 1,  # study 7: 0.875 against 0.868 at depth 0
         "width": 64,
-        "dropout": Choice(
-            [0.0, 0.2, 0.5]
-        ),  # the question: does it stop the overfitting
-        "merge": Choice(
-            [2, 4]
-        ),  # study 5: 2x2 0.874, 4x4 0.865 (0.24 G against 0.06 G)
+        "dropout": 0.0,  # study 11: closed the gap, but no gain in accuracy
+        "merge": Choice([2, 4]),  # with base: 2x2 about 0.93 G, 4x4 about 0.24 G
         "keep": 0,  # study 6: picking by norm did worse than averaging
         "patience": 10,  # study 10: patience 20 added nothing (0.879 against 0.878)
         "step_at": 12,  # study 10: 12, 25 and 40 within 0.003 of each other
@@ -151,13 +148,13 @@ SPACE = Space(
     }
 )
 
-# How many minutes do you give this study, on this machine? It runs on the laptop; the
-# budget counts with the notebook's 310 s a trial of 30 epochs (Colab), so 619 s at 60
-# epochs: more than a run takes here (an epoch about 13.5 s at 2x2 and 5 s at 4x4; with
-# patience 10 a run of about 40 epochs is 9 or 3.5 minutes). 6 settings x 5 runs = 30
-# trials, plus the baseline and the winner: 32 x 619 s = 331 minutes; it takes about
-# 3-3.5 hours.
-MINUTES = 331
+# How many minutes do you give this study, on this machine? It runs on Colab's T4; the
+# budget counts with the notebook's 310 s a trial of 30 epochs there, so 619 s at 60
+# epochs. A base block costs 4x a small one, but at 65 or 17 tokens a run costs no more
+# than a small block on all 257 tokens, and patience ends a run at about 40 epochs.
+# 2 settings x 5 runs = 10 trials, plus the baseline and the winner: 12 x 619 s = 124
+# minutes at most.
+MINUTES = 124
 MEASURED_ON = None  # None: the notebook's own trials, measured on Colab's GPU
 
 
@@ -199,7 +196,7 @@ class Grid(optuna.samplers.BaseSampler):
         return min(self.combos, key=lambda combo: count[combo])
 
 
-GRID = {"merge": [2, 4], "dropout": [0.0, 0.2, 0.5]}
+GRID = {"merge": [2, 4]}
 
 
 @dataclass
