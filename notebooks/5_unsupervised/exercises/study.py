@@ -49,22 +49,22 @@ from hpo.search import Choice, Config, Space
 
 # What is your study called? Your first name, a dash, and what it studies, in lowercase
 # letters, digits and dashes: "sam-two-blocks-from-scratch".
-STUDY = "paul-12-base-merge"
+STUDY = "paul-13-base-coarser-or-deeper"
 
 # What does your study investigate, in a few words of your own? `builds_on` names the
 # idea yours starts from: the exercise as handed out (below), or an idea of the class by
 # its name as `make dashboard LESSON=5` shows it: builds_on="blissful-bee-18".
 IDEA = Idea.of(
-    "more information per token: dinov2-base instead of small, at merge 2x2 or 4x4",
-    builds_on="limber-walrus-37",  # study 11: small 2x2 0.885, 4x4 0.876; dropout no help
+    "from base 4x4 with 1 block: coarser tokens (8x8) or more blocks trained (3)",
+    builds_on="dazzling-dragonfly-00",  # study 12: base 2x2 0.919, 4x4 0.910
 )
 
 # What do you expect to happen, and why? One line, written before you run. It is stored
 # with the study and never checked: it is there so the result can surprise you.
 EXPECTS = (
-    "base works better than small at both merges, because each token carries more "
-    "information (768 numbers instead of 384) and information per image is what "
-    "limits the model now"
+    "3 unfrozen blocks raise accuracy, because more blocks can learn more than one; "
+    "8x8 costs accuracy, because averaging a quarter of the image reduces the "
+    "information too much"
 )
 
 # Which metric does the search maximise? "accuracy", or "macro_recall" when every count
@@ -127,7 +127,7 @@ SPACE = Space(
     {
         "dataset": "clevr-count",
         "encoder": "dinov2-base",  # the question: 4x wider blocks, richer tokens
-        "unfrozen": 1,  # study 1: 3 blocks cost 3x the FLOPs for about 5 points
+        "unfrozen": Choice([1, 3]),  # 3 with 4x4 (0.72 G): the class gained 4-6 points
         "start": "pretrained",
         "n_labels": 4000,  # study 3: 0.894 against 0.850 at 2,000
         "lr": 1e-3,
@@ -140,7 +140,7 @@ SPACE = Space(
         "depth": 1,  # study 7: 0.875 against 0.868 at depth 0
         "width": 64,
         "dropout": 0.0,  # study 11: closed the gap, but no gain in accuracy
-        "merge": Choice([2, 4]),  # with base: 2x2 about 0.93 G, 4x4 about 0.24 G
+        "merge": Choice([4, 8]),  # 8 with 1 block (0.07 G): 5 tokens, a quarter each
         "keep": 0,  # study 6: picking by norm did worse than averaging
         "patience": 10,  # study 10: patience 20 added nothing (0.879 against 0.878)
         "step_at": 12,  # study 10: 12, 25 and 40 within 0.003 of each other
@@ -149,12 +149,12 @@ SPACE = Space(
 )
 
 # How many minutes do you give this study, on this machine? It runs on the laptop (CPU);
-# the budget counts with the notebook's 310 s a trial of 30 epochs (Colab), so 619 s at
-# 60 epochs, while a base run here takes about 10 minutes at 4x4 and 30 at 2x2 (4x the
-# FLOPs of small): about 1,200 s on average, twice what the budget counts. So time is
-# the cap: 20 trials allowed, a timeout of 20 x 619 s = 3.4 hours, which fits about 10
-# runs at that pace (5 per merge; the grid keeps them even), plus the winner's rerun.
-MINUTES = 227
+# the budget counts 619 s a trial (the notebook's Colab trial at 60 epochs). Here a base
+# run of 8x8 with 1 block takes about 4 minutes, of 4x4 with 3 blocks about 18 (3x
+# study 12's 6): about 660 s on average. 13 trials allowed, a timeout of 13 x 619 s =
+# 2.2 hours: about 12 runs (6 per setting, the grid keeps them even), plus the baseline
+# and the winner's rerun.
+MINUTES = 165
 MEASURED_ON = None  # None: the notebook's own trials, measured on Colab's GPU
 
 
@@ -163,9 +163,13 @@ class Grid(optuna.samplers.BaseSampler):
     each setting gets as many trials as the minutes allow (as in lesson 4). The next
     trial goes to the setting with the fewest finished trials."""
 
-    def __init__(self, grid: dict[str, list]) -> None:
-        self.names = list(grid)
-        self.combos = list(product(*grid.values()))  # every value of each axis crossed
+    def __init__(self, grid: dict[str, list] | list[dict]) -> None:
+        if isinstance(grid, dict):  # every value of each axis crossed
+            self.names = list(grid)
+            self.combos = list(product(*grid.values()))
+        else:  # only the settings listed
+            self.names = list(grid[0])
+            self.combos = [tuple(c[name] for name in self.names) for c in grid]
         random.Random(0).shuffle(self.combos)
         self.other = optuna.samplers.RandomSampler()
 
@@ -196,7 +200,9 @@ class Grid(optuna.samplers.BaseSampler):
         return min(self.combos, key=lambda combo: count[combo])
 
 
-GRID = {"merge": [2, 4]}
+# two settings, each one step from study 12's base 4x4 with 1 block (0.910), not a
+# cross: 8x8 with 3 blocks and 4x4 with 1 block are left out
+GRID = [{"merge": 8, "unfrozen": 1}, {"merge": 4, "unfrozen": 3}]
 
 
 @dataclass
@@ -358,7 +364,7 @@ class Patient(Lesson5):
             self.train(model, data, config, watch)
         except Settled:
             pass
-        setting = ", ".join(f"{name}={config.get(name)}" for name in GRID)
+        setting = ", ".join(f"{name}={config.get(name)}" for name in Grid(GRID).names)
         print(
             f"\nrun done : {setting}  accuracy {patience.best:.3f}  (best epoch "
             f"{patience.epoch} of {patience.seen})",
