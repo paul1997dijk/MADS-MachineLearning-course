@@ -45,26 +45,26 @@ from torch.optim.lr_scheduler import LambdaLR, LRScheduler
 from hpo.exercise import Data, Exercise, Questions
 from hpo.measure import Confusion, Fit, OnEpoch, ScoreMetric, Training
 from hpo.record import Idea
-from hpo.search import Choice, Config, Space
+from hpo.search import Config, Space
 
 # What is your study called? Your first name, a dash, and what it studies, in lowercase
 # letters, digits and dashes: "sam-two-blocks-from-scratch".
-STUDY = "paul-13-base-coarser-or-deeper"
+STUDY = "paul-14-base-one-average"
 
 # What does your study investigate, in a few words of your own? `builds_on` names the
 # idea yours starts from: the exercise as handed out (below), or an idea of the class by
 # its name as `make dashboard LESSON=5` shows it: builds_on="blissful-bee-18".
 IDEA = Idea.of(
-    "from base 4x4 with 1 block: coarser tokens (8x8) or more blocks trained (3)",
-    builds_on="dazzling-dragonfly-00",  # study 12: base 2x2 0.919, 4x4 0.910
+    "how much one token holds: base 16x16, the class token and one average of the image",
+    builds_on="bouncy-albatross-67",  # study 13: base 8x8 0.913, 4x4 with 3 blocks 0.915
 )
 
 # What do you expect to happen, and why? One line, written before you run. It is stored
 # with the study and never checked: it is there so the result can surprise you.
 EXPECTS = (
-    "3 unfrozen blocks raise accuracy, because more blocks can learn more than one; "
-    "8x8 costs accuracy, because averaging a quarter of the image reduces the "
-    "information too much"
+    "accuracy goes down against 8x8, because with one average of the whole image the "
+    "model can no longer tell objects in different parts of the image apart, so "
+    "neighbouring objects blur into each other"
 )
 
 # Which metric does the search maximise? "accuracy", or "macro_recall" when every count
@@ -127,7 +127,7 @@ SPACE = Space(
     {
         "dataset": "clevr-count",
         "encoder": "dinov2-base",  # the question: 4x wider blocks, richer tokens
-        "unfrozen": Choice([1, 3]),  # 3 with 4x4 (0.72 G): the class gained 4-6 points
+        "unfrozen": 1,  # study 13: 3 blocks on merged tokens added nothing (0.915)
         "start": "pretrained",
         "n_labels": 4000,  # study 3: 0.894 against 0.850 at 2,000
         "lr": 1e-3,
@@ -140,7 +140,7 @@ SPACE = Space(
         "depth": 1,  # study 7: 0.875 against 0.868 at depth 0
         "width": 64,
         "dropout": 0.0,  # study 11: closed the gap, but no gain in accuracy
-        "merge": Choice([4, 8]),  # 8 with 1 block (0.07 G): 5 tokens, a quarter each
+        "merge": 16,  # the question: 2 tokens (class + 1 average), about 0.03 G
         "keep": 0,  # study 6: picking by norm did worse than averaging
         "patience": 10,  # study 10: patience 20 added nothing (0.879 against 0.878)
         "step_at": 12,  # study 10: 12, 25 and 40 within 0.003 of each other
@@ -150,11 +150,9 @@ SPACE = Space(
 
 # How many minutes do you give this study, on this machine? It runs on the laptop (CPU);
 # the budget counts 619 s a trial (the notebook's Colab trial at 60 epochs). Here a base
-# run of 8x8 with 1 block takes about 4 minutes, of 4x4 with 3 blocks about 18 (3x
-# study 12's 6): about 660 s on average. 13 trials allowed, a timeout of 13 x 619 s =
-# 2.2 hours: about 12 runs (6 per setting, the grid keeps them even), plus the baseline
-# and the winner's rerun.
-MINUTES = 165
+# run of 16x16 with 1 block takes about 4 minutes (8x8 took 4.1). 95 minutes allow 7
+# trials: 5 runs plus the baseline and the winner's rerun, about 30 minutes of wall time.
+MINUTES = 95
 MEASURED_ON = None  # None: the notebook's own trials, measured on Colab's GPU
 
 
@@ -200,9 +198,8 @@ class Grid(optuna.samplers.BaseSampler):
         return min(self.combos, key=lambda combo: count[combo])
 
 
-# two settings, each one step from study 12's base 4x4 with 1 block (0.910), not a
-# cross: 8x8 with 3 blocks and 4x4 with 1 block are left out
-GRID = [{"merge": 8, "unfrozen": 1}, {"merge": 4, "unfrozen": 3}]
+# one setting, nothing searched: compared with study 13's 8x8 (0.913, 6 runs)
+GRID: dict[str, list] = {}
 
 
 @dataclass
