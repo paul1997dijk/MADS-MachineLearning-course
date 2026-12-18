@@ -116,3 +116,10 @@ a = "Ran on the laptop (CPU), 29 trials (the laptop slept overnight, the budget 
 sure = "fairly sure"
 mine = "There is not enough data for the model to learn further. More information per image might work, looking at the results of my fellow students; study 3 also points towards more labels."
 predicted = "Accuracy goes up with dropout, because the current design overfits and dropout fights the overfitting."
+
+[["paul-12-base-merge".notes]]
+q = "Why does dinov2-base beat dinov2-small at both merges, and why does 2x2 pull ahead of 4x4 with base?"
+a = "Ran on the laptop (CPU), 13 trials, time was the cap (2x2 took about 20 minutes per run, 4x4 about 7). Unfrozen 1, block lr 1e-4, step at 12, patience 10, no dropout. Mean accuracy (sd): merge 2x2 0.919 (0.007, 7 runs), merge 4x4 0.910 (0.004, 6 runs); small in study 11: 0.885 / 0.876. Winner (2x2) reran at 0.921; best single run 0.929; baseline 0.539. Base adds about 3.5 points at both merges, far outside the spread between runs. The lowest validation loss fell from 0.30-0.33 (small) to 0.222 (2x2) and 0.243 (4x4): base did lower the floor that dropout could not move in study 11, so the limit there was the information per image, not the regularisation. The gap between validation and train loss stayed (0.16 / 0.14), so base still overfits a little. Cost: 0.93 G FLOPs per image at 2x2 against 0.24 G at 4x4 (7.14M weights both): 4x the compute for 1 point. Base tokens come from a wider model (768 numbers per token instead of 384) that was pretrained on the same images, so each token already carries more of what counting needs."
+sure = "fairly sure"
+mine = "Base has more width to learn with and can gather more information."
+predicted = "Base works better than small at both merges, because each token carries more information (768 numbers instead of 384) and information per image is what limits the model now."
